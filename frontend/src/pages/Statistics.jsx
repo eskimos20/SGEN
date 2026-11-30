@@ -2,20 +2,19 @@ import { useState, useEffect, useRef } from 'react';
 import { differenceInCalendarDays, format, parseISO, subMonths } from 'date-fns';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
-import { Download, Bot, Copy, Loader2, CheckCircle, Activity, Zap, Clock, TrendingUp, ChevronDown, ChevronUp, BarChart2 } from 'lucide-react';
+import { Bot, Copy, Loader2, CheckCircle, Activity, ChevronDown, ChevronUp } from 'lucide-react';
 import FitnessChart from '../components/charts/FitnessChart';
 import TrainingTotalsPanel from '../components/charts/TrainingTotalsPanel';
 import PowerCurveHistoryChart from '../components/charts/PowerCurveHistoryChart';
 import BestAllTimeCurveChart from '../components/charts/BestAllTimeCurveChart';
 import DateRangeControls from '../components/statistics/DateRangeControls';
-import StatsOverviewCard from '../components/statistics/StatsOverviewCard';
 import ChatWindow from '../components/shared/ChatWindow';
 import StatisticsCharts from '../components/charts/StatisticsCharts';
 import AthleteProfile from '../components/athlete/AthleteProfile';
 import ActivitiesList from '../components/activities/ActivitiesList';
 import EventsList from '../components/calendar/EventsList';
 import { fetchWellnessData } from '../utils/fitnessService';
-import { formatDuration, formatHoursMinutes } from '../utils/dataUtils';
+import { formatDuration } from '../utils/dataUtils';
 import { useStatisticsData } from '../utils/statisticsDataUtils';
 import {
   fetchAthleteProfile,
@@ -57,8 +56,6 @@ const Statistics = () => {
   const [savedFitnessExpanded, setSavedFitnessExpanded] = usePersistentPreference('statistics-fitnessExpanded', 'true');
   const isFitnessExpanded = savedFitnessExpanded === 'true';
   const setIsFitnessExpanded = (expanded) => setSavedFitnessExpanded(String(expanded));
-  const [statsExpandedPref, setStatsExpandedPref] = usePersistentPreference('statistics-statsExpanded', 'true');
-  const isStatsExpanded = statsExpandedPref === 'true';
   
   // Separate fetching state for the button spinner - not affected by startTransition
   const [isFetching, setIsFetching] = useState(false);
@@ -364,8 +361,6 @@ const Statistics = () => {
     }
   }, [activeTab, data, top3Ftp.length, top3Vo2Max.length, powerRecords.length, paceRecords.length, fetchPerformanceData]);
 
-  const stats = activityStats;
-
   return (
     <div className="min-h-screen bg-gray-50">
       <div className="w-full max-w-[1600px] mx-auto space-y-4 sm:space-y-6 p-2 sm:p-4 lg:p-6">
@@ -531,15 +526,6 @@ const Statistics = () => {
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
           {error}
         </div>
-      )}
-
-      {/* Overview Stats - Only show after date range search */}
-      {data && stats && (
-        <StatsOverviewCard
-          stats={stats}
-          expanded={isStatsExpanded}
-          onToggle={() => setStatsExpandedPref(isStatsExpanded ? 'false' : 'true')}
-        />
       )}
 
       {/* Charts and Performance Data - Only show after date range search */}
