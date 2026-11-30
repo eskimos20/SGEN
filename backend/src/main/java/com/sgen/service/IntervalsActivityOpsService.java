@@ -12,6 +12,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.springframework.web.util.UriBuilder;
 import org.springframework.http.client.MultipartBodyBuilder;
 
@@ -95,27 +96,30 @@ public class IntervalsActivityOpsService {
             ctx.client.delete()
                     .uri("/api/v1/activity/{activityId}", activityId)
                     .retrieve().bodyToMono(Void.class).block();
-            // Keep the mirror consistent so the activity doesn't reappear.
-            Long uid = ctx.user.getId();
-            if (garminClientFactory.isConnected(uid)) {
-                intervalsActivityRepository.findByUserIdAndActivityId(uid, activityId)
-                        .ifPresent(act -> {
-                            if (act.getStartDateLocal() != null) {
-                                intervalsMirrorService.deleteIntervalsDailyLoad(
-                                        uid, act.getStartDateLocal().toLocalDate());
-                            }
-                            intervalsActivityRepository.delete(act);
-                        });
-                intervalsStreamsRepository.findByUserIdAndActivityId(uid, activityId)
-                        .ifPresent(intervalsStreamsRepository::delete);
-            }
-            // Drop analysis + every result the activity produced (FTP/VO2
-            // top-3, records, achievements) — they are not rebuilt.
-            activityAnalysisService.purgeForDeletedActivity(uid, activityId);
+        } catch (WebClientResponseException.NotFound e) {
+            // Already deleted on Intervals — still clean up the local mirror.
+            log.info("Activity {} already gone on Intervals (404) — cleaning local copy", activityId);
         } catch (Exception e) {
             log.error("Failed to delete activity {}: {}", activityId, e.getMessage());
             throw new RuntimeException("Failed to delete activity: " + e.getMessage());
         }
+        // Keep the mirror consistent so the activity doesn't reappear.
+        Long uid = ctx.user.getId();
+        if (garminClientFactory.isConnected(uid)) {
+            intervalsActivityRepository.findByUserIdAndActivityId(uid, activityId)
+                    .ifPresent(act -> {
+                        if (act.getStartDateLocal() != null) {
+                            intervalsMirrorService.deleteIntervalsDailyLoad(
+                                    uid, act.getStartDateLocal().toLocalDate());
+                        }
+                        intervalsActivityRepository.delete(act);
+                    });
+            intervalsStreamsRepository.findByUserIdAndActivityId(uid, activityId)
+                    .ifPresent(intervalsStreamsRepository::delete);
+        }
+        // Drop analysis + every result the activity produced (FTP/VO2
+        // top-3, records, achievements) — they are not rebuilt.
+        activityAnalysisService.purgeForDeletedActivity(uid, activityId);
     }
 
     /**
