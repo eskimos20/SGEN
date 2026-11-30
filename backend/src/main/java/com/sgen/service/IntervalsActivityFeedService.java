@@ -88,23 +88,8 @@ public class IntervalsActivityFeedService {
      */
     private void refreshNewFromApi(ApiContext ctx, Long uid, String newest) {
         try {
-            String oldest = intervalsActivityRepository
-                    .findTop1ByUserIdOrderByStartDateLocalDesc(uid)
-                    .map(r -> r.getStartDateLocal() != null
-                            ? r.getStartDateLocal().toLocalDate().minusDays(14).toString()
-                            : "1970-01-01")
-                    .orElse("1970-01-01");
-            JsonNode acts = intervalsApi.getJson(ctx.client,
-                    uriBuilder -> uriBuilder.path("/api/v1/athlete/{id}/activities")
-                            .queryParam("oldest", oldest).queryParam("newest", newest)
-                            .build(ctx.user.getIntervalsAthleteId()));
-            if (acts != null && acts.isArray()) {
-                for (JsonNode a : acts) {
-                    if (!a.path("id").asText("").isBlank()) {
-                        intervalsMirrorService.saveActivity(uid, a);
-                    }
-                }
-            }
+            intervalsMirrorService.topUpActivities(uid, ctx.client,
+                    ctx.user.getIntervalsAthleteId(), newest);
         } catch (Exception e) {
             log.debug("Incremental activity mirror refresh skipped: {}", e.getMessage());
         }

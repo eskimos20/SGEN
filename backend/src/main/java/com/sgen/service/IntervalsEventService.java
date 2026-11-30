@@ -61,6 +61,15 @@ public class IntervalsEventService {
         // Garmin-connected: the local mirror plus local Garmin activities is
         // the only source — activity data is never pulled from Intervals.
         if (garminClientFactory.isConnected(user.getId())) {
+            // Top up the mirror so third-party activities (Zwift/Strava —
+            // never forwarded by the Garmin Health API) reach the calendar too.
+            try {
+                ApiContext topUpCtx = clientFactory.buildContext(userService, username);
+                intervalsMirrorService.topUpActivities(user.getId(), topUpCtx.client,
+                        topUpCtx.user.getIntervalsAthleteId(), newest);
+            } catch (Exception e) {
+                log.debug("Calendar activity mirror top-up skipped: {}", e.getMessage());
+            }
             var from = java.time.LocalDateTime.parse(oldest + "T00:00:00");
             var to = java.time.LocalDateTime.parse(newest + "T23:59:59");
             var rows = intervalsActivityRepository

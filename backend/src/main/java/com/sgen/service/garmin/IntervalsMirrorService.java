@@ -37,6 +37,34 @@ public class IntervalsMirrorService {
     private final ObjectMapper objectMapper;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final FitnessModelService fitnessModelService;
+    private final com.sgen.service.IntervalsApiClient intervalsApi;
+
+    /**
+     * Incremental mirror top-up: fetches Intervals activities newer than the
+     * mirror's newest start_date (minus a 14-day overlap for late arrivals)
+     * and upserts them. Needed because the Garmin Health API never forwards
+     * third-party (Zwift/Strava) activities via push — they only reach us
+     * through Intervals. Read-path callers wrap this in try/catch so a
+     * failure never blocks serving the mirror.
+     */
+    public void topUpActivities(Long userId,
+            org.springframework.web.reactive.function.client.WebClient client,
+            String athleteId, String newest) throws Exception {
+        var newestRow = activityRepository.findTop1ByUserIdOrderByStartDateLocalDesc(userId).orElse(null);
+        if (newestRow == null) return;
+        var newestStart = newestRow.getStartDateLocal();
+        var oldest = newestStart != null ? newestStart.minusDays(14).toLocalDate() : java.time.LocalDate.of(1970, 1, 1);
+        var root = intervalsApi.getJson(client, uriBuilder -> uriBuilder
+                .path("/api/v1/athlete/{id}/activities")
+                .queryParam("oldest", oldest)
+                .queryParam("newest", newest)
+                .build(athleteId));
+        if (root == null || !root.isArray()) return;
+        for (var node : root) {
+            try { saveActivity(userId, node); }
+            catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
+        }
+    }
 
     public boolean hasActivities(Long userId) {
         return activityRepository.countByUserId(userId) > 0;
