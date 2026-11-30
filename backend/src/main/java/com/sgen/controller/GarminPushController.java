@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Inbound Garmin PUSH notifications (all summary types, one endpoint per spec).
@@ -30,6 +32,8 @@ public class GarminPushController {
     private final GarminPushProcessor pushProcessor;
     private final ObjectMapper objectMapper;
     private final com.sgen.service.AppSettingsService appSettingsService;
+    private final com.sgen.repository.GarminConnectionRepository connectionRepository;
+    private final com.sgen.service.UserLookupService userLookupService;
 
     @Value("${garmin.client-id:}")
     private String clientId;
@@ -46,6 +50,8 @@ public class GarminPushController {
         }
 
         List<Long> queuedIds = new ArrayList<>();
+        Map<String, Integer> receivedCounts = new java.util.LinkedHashMap<>();
+        Set<String> garminUserIds = new java.util.LinkedHashSet<>();
         try {
             JsonNode root = objectMapper.readTree(body);
             root.fields().forEachRemaining(entry -> {
@@ -53,12 +59,24 @@ public class GarminPushController {
                 if (entry.getValue().isArray()) {
                     for (JsonNode item : entry.getValue()) {
                         Long id = queue(type, item);
-                        if (id != null) queuedIds.add(id);
+                        if (id != null) {
+                            queuedIds.add(id);
+                            receivedCounts.merge(type, 1, Integer::sum);
+                            String gu = item.path("userId").asText(null);
+                            if (gu != null) garminUserIds.add(gu);
+                        }
                     }
                 }
             });
         } catch (Exception e) {
             log.error("Malformed Garmin push body: {}", e.getMessage());
+        }
+
+        if (!receivedCounts.isEmpty()) {
+            String parts = receivedCounts.entrySet().stream()
+                    .map(e -> e.getValue() + " " + e.getKey())
+                    .collect(java.util.stream.Collectors.joining(", "));
+            log.info("Garmin push received: {} for user {}", parts, resolveUsernames(garminUserIds));
         }
 
         if (!queuedIds.isEmpty()) {
@@ -87,5 +105,16 @@ public class GarminPushController {
         } catch (DataIntegrityViolationException e) {
             return null; // race on unique(summary_type, summary_id)
         }
+    }
+
+    private String resolveUsernames(Set<String> garminUserIds) {
+        if (garminUserIds.isEmpty()) return "unknown";
+        List<String> names = new ArrayList<>();
+        for (String gu : garminUserIds) {
+            names.add(connectionRepository.findByGarminUserId(gu)
+                    .map(c -> userLookupService.usernameOf(c.getUserId()))
+                    .orElse(gu));
+        }
+        return String.join(", ", names);
     }
 }

@@ -57,6 +57,8 @@ public class GarminActivityMapper {
             if (load != null) act.setTrainingLoad(load);
         }
         activityRepository.save(act);
+        log.info("Saved Garmin activity {} ({}) for user {}",
+                act.getSummaryId(), act.getName(), userLookupService.usernameOf(userId));
     }
 
     /** Push item shape: {summary:{...}, samples:[...], laps:[...]}. */
@@ -80,6 +82,8 @@ public class GarminActivityMapper {
             }
             activityRepository.save(act);
         }
+        log.info("Saved Garmin activity details {} ({}) for user {}",
+                act.getSummaryId(), act.getName(), userLookupService.usernameOf(userId));
         // Feed the local CTL/ATL model so Fitness/Form updates without
         // waiting for the next page view (fetchAllData rebuild path).
         fitnessModelService.rebuildGarminLoads(userId);

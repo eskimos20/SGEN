@@ -60,9 +60,14 @@ public class IntervalsMirrorService {
                 .queryParam("newest", newest)
                 .build(athleteId));
         if (root == null || !root.isArray()) return;
+        int saved = 0;
         for (var node : root) {
-            try { saveActivity(userId, node); }
+            try { saveActivity(userId, node); saved++; }
             catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
+        }
+        if (saved > 0) {
+            log.info("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
+                    saved, oldest, userId);
         }
     }
 
