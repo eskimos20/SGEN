@@ -61,13 +61,20 @@ public class IntervalsMirrorService {
                 .queryParam("newest", newest)
                 .build(athleteId));
         if (root == null || !root.isArray()) return;
+        // Upstream copies of local Garmin sessions are never mirrored —
+        // they get linked via intervals_activity_id instead, so the same
+        // session can never exist twice in the DB.
+        var copyIds = linkGarminActivities(userId, root, oldest, newest);
         int saved = 0;
         var keepIds = new java.util.HashSet<String>();
         for (var node : root) {
-            keepIds.add(node.path("id").asText(""));
+            String aid = node.path("id").asText("");
+            keepIds.add(aid);
+            if (copyIds.contains(aid)) continue;
             try { saveActivity(userId, node); saved++; }
             catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
         }
+        deleteMirrorCopies(userId, copyIds);
         if (saved > 0) {
             log.info("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
                     saved, oldest, userId);
@@ -76,7 +83,6 @@ public class IntervalsMirrorService {
         // no longer exist on Intervals would otherwise ghost into loads.
         pruneActivities(userId, oldest.atStartOfDay(),
                 java.time.LocalDate.parse(newest).plusDays(1).atStartOfDay(), keepIds);
-        linkGarminActivities(userId, root, oldest, newest);
         // Wellness rows carry the authoritative ctlLoad/atlLoad the fitness
         // model needs — refresh them in the same window.
         try {
@@ -93,16 +99,23 @@ public class IntervalsMirrorService {
 
     /**
      * Link local Garmin activities to their upstream Intervals copies so the
-     * fitness model can skip sessions Intervals already scores. Uploaded
-     * copies start exactly +1h off (UTC stored as local); Strava/Garmin-sync
-     * stubs carry only id+start_date_local and match on the shifted time.
+     * fitness model can skip sessions Intervals already scores, and return
+     * the upstream ids that must never be mirrored. Uploaded copies start
+     * exactly +1h off (UTC stored as local); Strava/Garmin-sync stubs carry
+     * only id+start_date_local and match on the shifted time.
      */
-    private void linkGarminActivities(Long userId, JsonNode root, java.time.LocalDate oldest, String newest) {
+    private java.util.Set<String> linkGarminActivities(Long userId, JsonNode root,
+            java.time.LocalDate oldest, String newest) {
+        var copyIds = new java.util.HashSet<String>();
         try {
             var gacts = garminActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
                             userId, oldest.minusDays(1).atStartOfDay(),
                             java.time.LocalDate.parse(newest).plusDays(1).atStartOfDay());
+            for (var g : gacts) {
+                if (g.getIntervalsActivityId() != null && !g.getIntervalsActivityId().isBlank())
+                    copyIds.add(g.getIntervalsActivityId());
+            }
             for (var node : root) {
                 String upId = node.path("id").asText("");
                 String ds = node.path("start_date_local").asText("");
@@ -122,11 +135,36 @@ public class IntervalsMirrorService {
                     if (match) {
                         g.setIntervalsActivityId(upId);
                         garminActivityRepository.save(g);
+                        copyIds.add(upId);
                     }
                 }
             }
         } catch (Exception e) {
             log.debug("Garmin-upstream linking skipped: {}", e.getMessage());
+        }
+        return copyIds;
+    }
+
+    /**
+     * Drop any mirror rows that turned out to be copies of local Garmin
+     * sessions — the linked Garmin row is the single canonical record.
+     */
+    private void deleteMirrorCopies(Long userId, java.util.Set<String> copyIds) {
+        for (String aid : copyIds) {
+            var row = activityRepository.findByUserIdAndActivityId(userId, aid).orElse(null);
+            if (row == null) continue;
+            try {
+                activityRepository.deleteByUserIdAndActivityId(userId, aid);
+                streamsRepository.deleteByUserIdAndActivityId(userId, aid);
+                eventPublisher.publishEvent(new ActivityRemovedEvent(userId, aid));
+                if (row.getStartDateLocal() != null) {
+                    dailyLoadRepository.deleteByUserIdAndLoadDateAndSource(
+                            userId, row.getStartDateLocal().toLocalDate(), "INTERVALS");
+                }
+                fitnessModelService.markForRecompute(userId);
+            } catch (Exception e) {
+                log.debug("Mirror copy delete skipped for {}: {}", aid, e.getMessage());
+            }
         }
     }
 

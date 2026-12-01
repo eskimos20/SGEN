@@ -244,31 +244,6 @@ public class FitnessModelService {
                 .collect(java.util.stream.Collectors.toList());
     }
 
-    /**
-     * Mirror row duplicates a stored Garmin activity when the starts match
-     * (+-120s, same as the feed merge) or sit within +-4000s with matching
-     * duration (+-10%) — uploaded copies land exactly +1h in the mirror
-     * because their stored local time is UTC, so the strict window alone
-     * would let them double-count.
-     */
-    private boolean duplicatesGarmin(IntervalsActivity m, List<GarminActivity> local) {
-        if (m.getStartDateLocal() == null) return false;
-        for (GarminActivity g : local) {
-            // Manual activities are excluded from GARMIN daily loads, so
-            // their mirror copies carry the real Intervals load — keep them.
-            if (Boolean.TRUE.equals(g.getManual()) || g.getStartDateLocal() == null) continue;
-            long dt = Math.abs(java.time.Duration.between(
-                    m.getStartDateLocal(), g.getStartDateLocal()).getSeconds());
-            if (dt <= 120) return true;
-            if (dt <= 4000) {
-                double d1 = m.getMovingTimeS() != null ? m.getMovingTimeS() : 0;
-                double d2 = g.getDurationS() != null ? g.getDurationS() : 0;
-                if (d1 > 0 && d2 > 0 && Math.abs(d1 - d2) / Math.max(d1, d2) <= 0.10) return true;
-            }
-        }
-        return false;
-    }
-
     /** Recompute the EMA series from combined daily loads (last 400 days). */
     @Transactional
     public void recompute(Long userId) {
@@ -299,23 +274,27 @@ public class FitnessModelService {
             var local = garminActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
                             userId, from.minusDays(1).atStartOfDay(), to);
-            // Days without wellness rows: deduped mirror-activity sums.
+            // Days without wellness rows fall back to mirror-activity sums.
+            // Upstream copies of Garmin sessions are never mirrored, so no
+            // dedup is needed here.
             for (var a : intervalsActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalDesc(
                             userId, from.atStartOfDay(), to)) {
                 if (a.getStartDateLocal() == null || a.getTrainingLoad() == null) continue;
                 LocalDate d = a.getStartDateLocal().toLocalDate();
-                if (covered.contains(d) || duplicatesGarmin(a, local)) continue;
+                if (covered.contains(d)) continue;
                 total.merge(d, new double[]{a.getTrainingLoad(), a.getTrainingLoad()}, ADD);
             }
-            // Garmin sessions already represented upstream are inside the
-            // wellness sums — only unlinked, non-manual activities add load.
+            // On wellness-covered days, linked Garmin sessions are already
+            // inside the upstream sums. On uncovered days (and for unlinked
+            // sessions) the local Garmin load is the only source.
             for (GarminActivity g : local) {
                 if (Boolean.TRUE.equals(g.getManual())
                         || g.getTrainingLoad() == null || g.getStartDateLocal() == null) continue;
-                if (g.getIntervalsActivityId() != null && !g.getIntervalsActivityId().isBlank()) continue;
-                total.merge(g.getStartDateLocal().toLocalDate(),
-                        new double[]{g.getTrainingLoad(), g.getTrainingLoad()}, ADD);
+                LocalDate d = g.getStartDateLocal().toLocalDate();
+                if (covered.contains(d) && g.getIntervalsActivityId() != null
+                        && !g.getIntervalsActivityId().isBlank()) continue;
+                total.merge(d, new double[]{g.getTrainingLoad(), g.getTrainingLoad()}, ADD);
             }
         } else {
             for (UserDailyLoad r : rows) {
