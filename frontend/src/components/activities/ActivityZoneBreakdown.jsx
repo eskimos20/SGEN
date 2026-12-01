@@ -16,9 +16,7 @@ const ActivityZoneBreakdown = ({ activity, athleteProfile, streams }) => {
     athleteProfile?.athlete?.sportSettings,
     activity?.type || activity?.icu_type || ''
   );
-  const indoorFtpConfigured = indoor && sportSettingsUsed.indoorFtp > 0
-    && sportSettingsUsed.indoorFtp !== sportSettingsUsed.ftp;
-  const ftpUsed = indoorFtpConfigured ? sportSettingsUsed.indoorFtp : sportSettingsUsed.ftp;
+  const ftpUsed = indoor ? sportSettingsUsed.indoorFtp : sportSettingsUsed.ftp;
 
   if (!hasPower && !hasHR) return null;
 
@@ -35,7 +33,7 @@ const ActivityZoneBreakdown = ({ activity, athleteProfile, streams }) => {
               Time in Power Zones
             </h5>
             <div className="text-xs text-gray-500 text-center mb-3">
-              {indoorFtpConfigured ? '🏠 Indoor' : '🌳 Outdoor'} FTP Used: {Math.round(ftpUsed)} W
+              {indoor ? '🏠 Indoor' : '🌳 Outdoor'} FTP Used: {Math.round(ftpUsed)} W
             </div>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
