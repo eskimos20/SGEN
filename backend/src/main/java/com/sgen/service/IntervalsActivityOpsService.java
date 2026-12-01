@@ -358,7 +358,7 @@ public class IntervalsActivityOpsService {
                 }
             }
         } catch (Exception e) {
-            log.debug("Intervals sync for garmin activity {} failed: {}", act.getId(), e.getMessage());
+            log.warn("Intervals sync for garmin activity {} failed: {}", act.getId(), e.getMessage());
         }
     }
 

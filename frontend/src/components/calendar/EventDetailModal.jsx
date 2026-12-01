@@ -44,6 +44,7 @@ const EventDetailModal = ({
   const [gear, setGear] = useState([]);
   const [activityTypes, setActivityTypes] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const contentRef = useRef(null);
   const findIntervalsRef = useRef(null);
 
@@ -113,6 +114,7 @@ const EventDetailModal = ({
       // Gear is stored as an object with id field
       setEditGearId(selectedEvent.gear?.id || '');
       setEditType(selectedEvent.type || '');
+      setSaveError('');
       setIsEditing(true);
     } else {
       // For custom events (SICK, HOLIDAY, etc.), open the full edit modal
@@ -127,6 +129,7 @@ const EventDetailModal = ({
 
   const saveChanges = async () => {
     setIsSaving(true);
+    setSaveError('');
     try {
       const feedback = {};
       if (editName !== selectedEvent.name) feedback.name = editName;
@@ -202,6 +205,7 @@ const EventDetailModal = ({
       }
     } catch (err) {
       console.error('Failed to save changes:', err);
+      setSaveError(err.response?.data?.error || 'Failed to save changes. Please try again.');
     } finally {
       setIsSaving(false);
     }
@@ -570,6 +574,9 @@ const EventDetailModal = ({
         {/* Sticky footer - Save/Cancel */}
         {(selectedEvent.isCompleted || (!selectedEvent.isCompleted && selectedEvent.category && editableEventCategories.includes(selectedEvent.category))) && isEditing && (
           <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 flex-shrink-0 flex items-center justify-end gap-2">
+            {saveError && (
+              <span className="mr-auto text-sm text-red-600">{saveError}</span>
+            )}
             <button
               onClick={cancelEditing}
               className="px-4 py-2 text-gray-600 hover:bg-gray-200 rounded-lg transition-colors font-medium text-sm"
