@@ -31,6 +31,7 @@ public class IntervalsMirrorService {
     private final IntervalsActivityStreamsRepository streamsRepository;
     private final IntervalsEventRepository eventRepository;
     private final IntervalsWellnessRepository wellnessRepository;
+    private final com.sgen.repository.GarminActivityRepository garminActivityRepository;
     private final com.sgen.repository.IntervalsDocumentRepository documentRepository;
     private final com.sgen.repository.UserDailyLoadRepository dailyLoadRepository;
     private final com.sgen.repository.IntervalsAthleteMirrorRepository athleteMirrorRepository;
@@ -75,6 +76,58 @@ public class IntervalsMirrorService {
         // no longer exist on Intervals would otherwise ghost into loads.
         pruneActivities(userId, oldest.atStartOfDay(),
                 java.time.LocalDate.parse(newest).plusDays(1).atStartOfDay(), keepIds);
+        linkGarminActivities(userId, root, oldest, newest);
+        // Wellness rows carry the authoritative ctlLoad/atlLoad the fitness
+        // model needs — refresh them in the same window.
+        try {
+            var wellness = intervalsApi.getJson(client, uriBuilder -> uriBuilder
+                    .path("/api/v1/athlete/{id}/wellness")
+                    .queryParam("oldest", oldest)
+                    .queryParam("newest", newest)
+                    .build(athleteId));
+            saveWellness(userId, wellness);
+        } catch (Exception e) {
+            log.debug("Wellness top-up skipped: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Link local Garmin activities to their upstream Intervals copies so the
+     * fitness model can skip sessions Intervals already scores. Uploaded
+     * copies start exactly +1h off (UTC stored as local); Strava/Garmin-sync
+     * stubs carry only id+start_date_local and match on the shifted time.
+     */
+    private void linkGarminActivities(Long userId, JsonNode root, java.time.LocalDate oldest, String newest) {
+        try {
+            var gacts = garminActivityRepository
+                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
+                            userId, oldest.minusDays(1).atStartOfDay(),
+                            java.time.LocalDate.parse(newest).plusDays(1).atStartOfDay());
+            for (var node : root) {
+                String upId = node.path("id").asText("");
+                String ds = node.path("start_date_local").asText("");
+                if (upId.isBlank() || ds.length() < 19) continue;
+                java.time.LocalDateTime upStart;
+                try { upStart = java.time.LocalDateTime.parse(ds.substring(0, 19)); }
+                catch (Exception e) { continue; }
+                double upDur = node.path("moving_time").asDouble(node.path("elapsed_time").asDouble(0));
+                for (var g : gacts) {
+                    if (g.getIntervalsActivityId() != null && !g.getIntervalsActivityId().isBlank()) continue;
+                    if (g.getStartDateLocal() == null) continue;
+                    long dt = Math.abs(java.time.Duration.between(upStart, g.getStartDateLocal()).getSeconds());
+                    double gd = g.getDurationS() != null ? g.getDurationS() : 0;
+                    boolean match = dt <= 120
+                            || (dt <= 4000 && upDur > 0 && gd > 0 && Math.abs(upDur - gd) / Math.max(upDur, gd) <= 0.10)
+                            || (upDur <= 0 && dt >= 3480 && dt <= 3720);
+                    if (match) {
+                        g.setIntervalsActivityId(upId);
+                        garminActivityRepository.save(g);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Garmin-upstream linking skipped: {}", e.getMessage());
+        }
     }
 
     public boolean hasActivities(Long userId) {

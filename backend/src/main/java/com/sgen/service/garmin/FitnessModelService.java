@@ -30,6 +30,7 @@ public class FitnessModelService {
     private final UserRepository userRepository;
     private final com.sgen.service.UserLookupService userLookupService;
     private final IntervalsActivityRepository intervalsActivityRepository;
+    private final com.sgen.repository.IntervalsWellnessRepository wellnessRepository;
     private final GarminClientFactory garminClientFactory;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
@@ -274,28 +275,52 @@ public class FitnessModelService {
         LocalDate from = LocalDate.now().minusDays(LOOKBACK_DAYS);
         boolean garminConnected = garminClientFactory.isConnected(userId);
         List<UserDailyLoad> rows = dailyLoadRepository.findByUserIdAndLoadDateGreaterThanEqual(userId, from);
-        Map<LocalDate, Double> total = new TreeMap<>();
-        for (UserDailyLoad r : rows) {
-            // For Garmin users the mirror table is the source of truth for
-            // Intervals loads — stored daily rows can go stale when an
-            // activity is deleted upstream (Intervals-side deletes never
-            // reach us), leaving phantom loads inside the EMA forever.
-            if (garminConnected && "INTERVALS".equals(r.getSource())) continue;
-            total.merge(r.getLoadDate(), r.getTrainingLoad(), Double::sum);
-        }
+        // [ctlLoad, atlLoad] per day — Intervals splits them per activity
+        // (e.g. WeightTraining contributes to fatigue but not fitness), so
+        // the EMA must consume two separate series to match upstream.
+        Map<LocalDate, double[]> total = new TreeMap<>();
+        java.util.function.BiFunction<double[], double[], double[]> ADD =
+                (a, b) -> new double[]{a[0] + b[0], a[1] + b[1]};
         if (garminConnected) {
             var to = LocalDate.now().plusDays(1).atStartOfDay();
+            // Authoritative: mirrored wellness ctlLoad/atlLoad per day.
+            var covered = new HashSet<LocalDate>();
+            for (var w : wellnessRepository
+                    .findByUserIdAndWellnessDateBetweenOrderByWellnessDateAsc(
+                            userId, from, LocalDate.now())) {
+                try {
+                    var p = objectMapper.readTree(w.getPayloadJson());
+                    if (!p.hasNonNull("ctlLoad") && !p.hasNonNull("atlLoad")) continue;
+                    total.merge(w.getWellnessDate(),
+                            new double[]{p.path("ctlLoad").asDouble(0), p.path("atlLoad").asDouble(0)}, ADD);
+                    covered.add(w.getWellnessDate());
+                } catch (Exception ignored) {}
+            }
             var local = garminActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
                             userId, from.minusDays(1).atStartOfDay(), to);
+            // Days without wellness rows: deduped mirror-activity sums.
             for (var a : intervalsActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalDesc(
                             userId, from.atStartOfDay(), to)) {
                 if (a.getStartDateLocal() == null || a.getTrainingLoad() == null) continue;
-                // Mirror copies of uploaded Garmin workouts must not
-                // double-count — the GARMIN daily row already covers them.
-                if (duplicatesGarmin(a, local)) continue;
-                total.merge(a.getStartDateLocal().toLocalDate(), a.getTrainingLoad(), Double::sum);
+                LocalDate d = a.getStartDateLocal().toLocalDate();
+                if (covered.contains(d) || duplicatesGarmin(a, local)) continue;
+                total.merge(d, new double[]{a.getTrainingLoad(), a.getTrainingLoad()}, ADD);
+            }
+            // Garmin sessions already represented upstream are inside the
+            // wellness sums — only unlinked, non-manual activities add load.
+            for (GarminActivity g : local) {
+                if (Boolean.TRUE.equals(g.getManual())
+                        || g.getTrainingLoad() == null || g.getStartDateLocal() == null) continue;
+                if (g.getIntervalsActivityId() != null && !g.getIntervalsActivityId().isBlank()) continue;
+                total.merge(g.getStartDateLocal().toLocalDate(),
+                        new double[]{g.getTrainingLoad(), g.getTrainingLoad()}, ADD);
+            }
+        } else {
+            for (UserDailyLoad r : rows) {
+                total.merge(r.getLoadDate(),
+                        new double[]{r.getTrainingLoad(), r.getTrainingLoad()}, ADD);
             }
         }
         if (total.isEmpty()) return;
@@ -315,9 +340,10 @@ public class FitnessModelService {
         double ctlFactor = 1 - Math.exp(-1.0 / 42);
         double atlFactor = 1 - Math.exp(-1.0 / 7);
         for (LocalDate d = first; !d.isAfter(LocalDate.now()); d = d.plusDays(1)) {
-            double load = total.getOrDefault(d, 0.0);
-            ctl += (load - ctl) * ctlFactor;
-            atl += (load - atl) * atlFactor;
+            double[] loads = total.getOrDefault(d, new double[]{0, 0});
+            double load = loads[1];
+            ctl += (loads[0] - ctl) * ctlFactor;
+            atl += (loads[1] - atl) * atlFactor;
             double tsb = ctl - atl;
             Double ramp = null;
             UserFitness prev7 = fitnessRepository.findByUserIdAndFitnessDate(userId, d.minusDays(7)).orElse(null);
