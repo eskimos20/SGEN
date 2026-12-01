@@ -243,6 +243,29 @@ public class FitnessModelService {
                 .collect(java.util.stream.Collectors.toList());
     }
 
+    /**
+     * Mirror row duplicates a stored Garmin activity when the starts match
+     * (+-120s, same as the feed merge) or sit within +-4000s with matching
+     * duration (+-10%) — uploaded copies land exactly +1h in the mirror
+     * because their stored local time is UTC, so the strict window alone
+     * would let them double-count.
+     */
+    private boolean duplicatesGarmin(IntervalsActivity m, List<GarminActivity> local) {
+        if (m.getStartDateLocal() == null) return false;
+        for (GarminActivity g : local) {
+            if (g.getStartDateLocal() == null) continue;
+            long dt = Math.abs(java.time.Duration.between(
+                    m.getStartDateLocal(), g.getStartDateLocal()).getSeconds());
+            if (dt <= 120) return true;
+            if (dt <= 4000) {
+                double d1 = m.getMovingTimeS() != null ? m.getMovingTimeS() : 0;
+                double d2 = g.getDurationS() != null ? g.getDurationS() : 0;
+                if (d1 > 0 && d2 > 0 && Math.abs(d1 - d2) / Math.max(d1, d2) <= 0.10) return true;
+            }
+        }
+        return false;
+    }
+
     /** Recompute the EMA series from combined daily loads (last 400 days). */
     @Transactional
     public void recompute(Long userId) {
@@ -260,12 +283,17 @@ public class FitnessModelService {
         }
         if (garminConnected) {
             var to = LocalDate.now().plusDays(1).atStartOfDay();
+            var local = garminActivityRepository
+                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
+                            userId, from.minusDays(1).atStartOfDay(), to);
             for (var a : intervalsActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalDesc(
                             userId, from.atStartOfDay(), to)) {
-                if (a.getStartDateLocal() != null && a.getTrainingLoad() != null) {
-                    total.merge(a.getStartDateLocal().toLocalDate(), a.getTrainingLoad(), Double::sum);
-                }
+                if (a.getStartDateLocal() == null || a.getTrainingLoad() == null) continue;
+                // Mirror copies of uploaded Garmin workouts must not
+                // double-count — the GARMIN daily row already covers them.
+                if (duplicatesGarmin(a, local)) continue;
+                total.merge(a.getStartDateLocal().toLocalDate(), a.getTrainingLoad(), Double::sum);
             }
         }
         if (total.isEmpty()) return;

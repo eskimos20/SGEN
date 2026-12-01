@@ -383,6 +383,7 @@ public class IntervalsMirrorService {
                     dailyLoadRepository.deleteByUserIdAndLoadDateAndSource(
                             userId, row.getStartDateLocal().toLocalDate(), "INTERVALS");
                 }
+                fitnessModelService.markForRecompute(userId);
                 log.debug("Pruned mirror activity {} (deleted upstream)", row.getActivityId());
             }
         } catch (Exception e) {
