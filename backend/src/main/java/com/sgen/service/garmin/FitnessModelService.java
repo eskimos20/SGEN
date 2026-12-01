@@ -253,7 +253,9 @@ public class FitnessModelService {
     private boolean duplicatesGarmin(IntervalsActivity m, List<GarminActivity> local) {
         if (m.getStartDateLocal() == null) return false;
         for (GarminActivity g : local) {
-            if (g.getStartDateLocal() == null) continue;
+            // Manual activities are excluded from GARMIN daily loads, so
+            // their mirror copies carry the real Intervals load — keep them.
+            if (Boolean.TRUE.equals(g.getManual()) || g.getStartDateLocal() == null) continue;
             long dt = Math.abs(java.time.Duration.between(
                     m.getStartDateLocal(), g.getStartDateLocal()).getSeconds());
             if (dt <= 120) return true;
