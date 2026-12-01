@@ -30,6 +30,7 @@ public class FitnessModelService {
     private final UserRepository userRepository;
     private final com.sgen.service.UserLookupService userLookupService;
     private final IntervalsActivityRepository intervalsActivityRepository;
+    private final GarminClientFactory garminClientFactory;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     /**
@@ -246,12 +247,28 @@ public class FitnessModelService {
     @Transactional
     public void recompute(Long userId) {
         LocalDate from = LocalDate.now().minusDays(LOOKBACK_DAYS);
+        boolean garminConnected = garminClientFactory.isConnected(userId);
         List<UserDailyLoad> rows = dailyLoadRepository.findByUserIdAndLoadDateGreaterThanEqual(userId, from);
-        if (rows.isEmpty()) return;
         Map<LocalDate, Double> total = new TreeMap<>();
         for (UserDailyLoad r : rows) {
+            // For Garmin users the mirror table is the source of truth for
+            // Intervals loads — stored daily rows can go stale when an
+            // activity is deleted upstream (Intervals-side deletes never
+            // reach us), leaving phantom loads inside the EMA forever.
+            if (garminConnected && "INTERVALS".equals(r.getSource())) continue;
             total.merge(r.getLoadDate(), r.getTrainingLoad(), Double::sum);
         }
+        if (garminConnected) {
+            var to = LocalDate.now().plusDays(1).atStartOfDay();
+            for (var a : intervalsActivityRepository
+                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalDesc(
+                            userId, from.atStartOfDay(), to)) {
+                if (a.getStartDateLocal() != null && a.getTrainingLoad() != null) {
+                    total.merge(a.getStartDateLocal().toLocalDate(), a.getTrainingLoad(), Double::sum);
+                }
+            }
+        }
+        if (total.isEmpty()) return;
         // EMA must start from zero-load days too: walk each calendar day
         LocalDate first = total.keySet().iterator().next();
         // seed from previous fitness row if exists (continuity across lookback),

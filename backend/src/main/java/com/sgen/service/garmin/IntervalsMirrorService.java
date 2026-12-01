@@ -61,7 +61,9 @@ public class IntervalsMirrorService {
                 .build(athleteId));
         if (root == null || !root.isArray()) return;
         int saved = 0;
+        var keepIds = new java.util.HashSet<String>();
         for (var node : root) {
+            keepIds.add(node.path("id").asText(""));
             try { saveActivity(userId, node); saved++; }
             catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
         }
@@ -69,6 +71,10 @@ public class IntervalsMirrorService {
             log.info("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
                     saved, oldest, userId);
         }
+        // Reconcile upstream deletes: mirror rows in the fetched window that
+        // no longer exist on Intervals would otherwise ghost into loads.
+        pruneActivities(userId, oldest.atStartOfDay(),
+                java.time.LocalDate.parse(newest).plusDays(1).atStartOfDay(), keepIds);
     }
 
     public boolean hasActivities(Long userId) {
@@ -395,36 +401,6 @@ public class IntervalsMirrorService {
         }
     }
 
-    /** True when the event was created locally (negative int id or sgen_local flag). */
-    private boolean isLocalEvent(IntervalsEvent row) {
-        try {
-            if (Integer.parseInt(row.getEventId()) < 0) return true;
-        } catch (Exception ignored) {}
-        try {
-            return objectMapper.readTree(row.getPayloadJson()).path("sgen_local").asBoolean(false);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /** Same pruning for events in [from,to] whose ids are absent upstream. */
-    @org.springframework.transaction.annotation.Transactional
-    public void pruneEvents(Long userId, java.time.LocalDateTime from,
-                            java.time.LocalDateTime to, java.util.Set<String> keepIds) {
-        try {
-            for (var row : eventRepository
-                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(userId, from, to)) {
-                if (keepIds.contains(row.getEventId())) continue;
-                // Local-master events (negative ids / sgen_local) never
-                // exist upstream — absence must not delete them.
-                if (isLocalEvent(row)) continue;
-                eventRepository.deleteByUserIdAndEventId(userId, row.getEventId());
-                log.debug("Pruned mirror event {} (deleted upstream)", row.getEventId());
-            }
-        } catch (Exception e) {
-            log.debug("Mirror event prune failed: {}", e.getMessage());
-        }
-    }
 
     /** Persist every event in an Intervals events array. */
     public void saveEvents(Long userId, JsonNode events) {
