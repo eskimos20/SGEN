@@ -97,7 +97,7 @@ public class IntervalsMirrorService {
             }
         }
         if (saved > 0) {
-            log.info("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
+            log.debug("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
                     saved, oldest, userId);
         }
         // Reconcile upstream deletes: mirror rows in the fetched window that
