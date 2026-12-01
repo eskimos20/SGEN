@@ -75,6 +75,27 @@ public class IntervalsMirrorService {
             catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
         }
         deleteMirrorCopies(userId, copyIds);
+        // Hydrate streams/intervals for newly mirrored activities — the
+        // mirror is the only data source for Garmin-connected users, and
+        // detail views render empty power/decoupling graphs without them.
+        for (var node : root) {
+            String aid = node.path("id").asText("");
+            if (aid.isBlank() || copyIds.contains(aid)) continue;
+            try {
+                if (streamsRepository.findByUserIdAndActivityId(userId, aid)
+                        .map(s -> s.getStreamsJson() != null).orElse(false)) continue;
+                String streamsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/streams", aid);
+                String intervalsJson = null;
+                try {
+                    intervalsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/intervals", aid);
+                } catch (Exception e) { log.debug("No intervals for {}: {}", aid, e.getMessage()); }
+                saveStreams(userId, aid,
+                        streamsJson != null ? objectMapper.readTree(streamsJson) : null,
+                        intervalsJson != null ? objectMapper.readTree(intervalsJson) : null);
+            } catch (Exception e) {
+                log.debug("Top-up streams hydration skipped for {}: {}", aid, e.getMessage());
+            }
+        }
         if (saved > 0) {
             log.info("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
                     saved, oldest, userId);
