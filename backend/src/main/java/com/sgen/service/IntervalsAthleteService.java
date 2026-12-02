@@ -57,6 +57,7 @@ public class IntervalsAthleteService {
                 catch (Exception ignored) {}
             }
             if (profile.containsKey("athlete") && profile.containsKey("sportSettings")) {
+                embedSportSettings(profile);
                 log.debug("SOURCE=DB user {} athlete profile served from local mirror", username);
                 return profile;
             }
@@ -87,7 +88,20 @@ public class IntervalsAthleteService {
             }
         }
 
+        embedSportSettings(profile);
         return profile;
+    }
+
+    /**
+     * intervals.icu dropped the embedded sportSettings array from the
+     * athlete document — consumers read athlete.sportSettings, so the
+     * separately fetched array is embedded back for backwards compat.
+     */
+    private void embedSportSettings(Map<String, Object> profile) {
+        if (profile.get("athlete") instanceof JsonNode a
+                && profile.get("sportSettings") instanceof JsonNode ss) {
+            intervalsMirrorService.embedSportSettings(a, ss);
+        }
     }
 
     private static final Set<String> UPDATABLE_PROFILE_FIELDS = Set.of(

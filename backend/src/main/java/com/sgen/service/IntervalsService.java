@@ -75,6 +75,8 @@ public class IntervalsService {
         allData.put("activities", activities);
         allData.put("athlete", mirroredDocOrEmpty(uid, "athlete"));
         allData.put("sportSettings", mirroredDocOrEmpty(uid, "sport-settings"));
+        intervalsMirrorService.embedSportSettings(
+                (JsonNode) allData.get("athlete"), (JsonNode) allData.get("sportSettings"));
         // Mirror events survive a credential removal — local-master events
         // (negative ids) stay editable/deletable.
         var events = objectMapper.createArrayNode();
@@ -199,6 +201,10 @@ public class IntervalsService {
             allData.put("activities", activitiesFuture.getNow(null));
             allData.put("athlete", athleteFuture.getNow(null));
             allData.put("sportSettings", sportSettingsFuture.getNow(null));
+            // intervals.icu dropped sportSettings from the athlete doc —
+            // consumers read athlete.sportSettings, so embed it back.
+            intervalsMirrorService.embedSportSettings(
+                    (JsonNode) allData.get("athlete"), (JsonNode) allData.get("sportSettings"));
             if (garminConnected) {
                 JsonNode a = (JsonNode) allData.get("athlete");
                 JsonNode ss = (JsonNode) allData.get("sportSettings");

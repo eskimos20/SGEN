@@ -746,6 +746,22 @@ public class IntervalsMirrorService {
         }
     }
 
+    /**
+     * intervals.icu dropped the embedded sportSettings array from the
+     * athlete document — several consumers still read
+     * {@code athlete.sportSettings}, so the separately stored
+     * sport-settings doc is embedded back at serve time for backwards
+     * compatibility. Never overwrites an array the upstream doc still
+     * carries.
+     */
+    public void embedSportSettings(JsonNode athlete, JsonNode sportSettings) {
+        if (athlete instanceof ObjectNode a
+                && sportSettings != null && sportSettings.isArray()
+                && !a.hasNonNull("sportSettings")) {
+            a.set("sportSettings", sportSettings);
+        }
+    }
+
     /** True when the mirrored document was saved within maxAgeMinutes. */
     public boolean docFresh(Long userId, String docKey, long maxAgeMinutes) {
         var row = documentRepository.findByUserIdAndDocKey(userId, docKey).orElse(null);
