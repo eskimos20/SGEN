@@ -194,21 +194,27 @@ public class IntervalsAthleteService {
                     .bodyValue(updates)
                     .retrieve().bodyToMono(String.class).block();
             JsonNode result = objectMapper.readTree(responseJson);
-            // Refresh the mirrored settings array so Garmin-connected users
-            // see the change immediately (mirror reads beat the API there).
-            if (garminClientFactory.isConnected(ctx.user.getId())) {
-                try {
-                    String fresh = intervalsApi.getString(ctx.client,
-                            "/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId());
-                    intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, fresh);
-                } catch (Exception ignored) {}
-            }
+            refreshSportSettingsMirror(ctx);
             maybePushIndoorFtpToZwift(username, (Map<?, ?>) updates, result);
             return result;
         } catch (Exception e) {
             log.error("Failed to update athlete sport settings: {}", e.getMessage());
             throw new RuntimeException("Failed to update athlete sport settings: " + e.getMessage());
         }
+    }
+
+    /**
+     * Refetch the full sport-settings array into the mirror so
+     * Garmin-connected users see create/update/delete immediately
+     * (mirror reads beat the API there).
+     */
+    private void refreshSportSettingsMirror(ApiContext ctx) {
+        if (!garminClientFactory.isConnected(ctx.user.getId())) return;
+        try {
+            String fresh = intervalsApi.getString(ctx.client,
+                    "/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId());
+            intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, fresh);
+        } catch (Exception ignored) {}
     }
 
     /**
@@ -259,6 +265,7 @@ public class IntervalsAthleteService {
                     .uri("/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId())
                     .bodyValue(sportData)
                     .retrieve().bodyToMono(String.class).block();
+            refreshSportSettingsMirror(ctx);
             return objectMapper.readTree(responseJson);
         } catch (Exception e) {
             log.error("Failed to create athlete sport settings: {}", e.getMessage());
@@ -274,6 +281,7 @@ public class IntervalsAthleteService {
                     .uri("/api/v1/athlete/{athleteId}/sport-settings/{sportId}",
                             ctx.user.getIntervalsAthleteId(), sportId)
                     .retrieve().bodyToMono(Void.class).block();
+            refreshSportSettingsMirror(ctx);
         } catch (Exception e) {
             log.error("Failed to delete athlete sport settings {}: {}", sportId, e.getMessage());
             throw new RuntimeException("Failed to delete athlete sport settings: " + e.getMessage());
