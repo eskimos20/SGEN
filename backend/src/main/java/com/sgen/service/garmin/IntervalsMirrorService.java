@@ -747,17 +747,15 @@ public class IntervalsMirrorService {
     }
 
     /**
-     * intervals.icu dropped the embedded sportSettings array from the
-     * athlete document — several consumers still read
-     * {@code athlete.sportSettings}, so the separately stored
-     * sport-settings doc is embedded back at serve time for backwards
-     * compatibility. Never overwrites an array the upstream doc still
-     * carries.
+     * Several consumers read {@code athlete.sportSettings}, so the
+     * separately stored sport-settings doc is embedded back into the
+     * athlete node at serve time. The dedicated array always wins over
+     * any embedded copy — the athlete doc may carry a stale snapshot from
+     * an earlier fetch while sport-settings changed independently.
      */
     public void embedSportSettings(JsonNode athlete, JsonNode sportSettings) {
         if (athlete instanceof ObjectNode a
-                && sportSettings != null && sportSettings.isArray()
-                && !a.hasNonNull("sportSettings")) {
+                && sportSettings != null && sportSettings.isArray()) {
             a.set("sportSettings", sportSettings);
         }
     }
