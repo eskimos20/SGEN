@@ -432,6 +432,18 @@ export const estimateKcalFromMET = (weightKg, effortLevel, durationMinutes, metO
 };
 
 /**
+ * Map a zone-slider intensity factor (0-1, zone 1 → top zone) onto the
+ * %FTP-equivalent intensity scale used by the power-based paths, so the
+ * substrate curve treats the same relative effort identically regardless
+ * of sport. Z1 → ~50% (recovery), mid zones → ~70-80% (endurance/tempo),
+ * top zone → ~115% (anaerobic).
+ * @param {number} intensityFactor - 0-1 zone position from getZoneMetrics
+ * @returns {number} Equivalent %FTP intensity for estimateSubstrateOxidation
+ */
+export const zoneToIntensityPercent = (intensityFactor) =>
+  Math.round(50 + 65 * Math.min(1, Math.max(0, intensityFactor || 0)));
+
+/**
  * Estimate substrate oxidation (carb vs fat) based on workout intensity.
  * Based on research from Romijn et al. and Brooks & Mercier:
  * - At low intensity (~40-55% VO2max): ~40-50% carbs, ~50-60% fat
@@ -546,6 +558,7 @@ export default {
   estimateSubstrateOxidation,
   getAvailableSports,
   getZoneMetrics,
+  zoneToIntensityPercent,
   ACTIVITY_LEVELS,
   EFFORT_LEVELS,
   DEFAULT_MET_VALUES,

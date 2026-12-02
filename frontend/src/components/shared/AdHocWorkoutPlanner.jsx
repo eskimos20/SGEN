@@ -6,7 +6,8 @@ import {
   estimateKcalFromMET,
   calculateWorkoutMacros,
   estimateSubstrateOxidation,
-  getZoneMetrics
+  getZoneMetrics,
+  zoneToIntensityPercent
 } from '../../utils/nutritionUtils';
 import { getSportSettingsForType, DEFAULT_HR_ZONES } from '../../utils/zoneUtils';
 
@@ -56,28 +57,29 @@ const AdHocWorkoutPlanner = ({ sportSettings, weightKg, onKcalEstimated }) => {
     return estimateKcalFromMET(weightKg, null, durationMinutes, zoneMetrics.met);
   }, [currentSport, durationMinutes, intensityPercent, hasPower, weightKg, zoneMetrics, effectiveFtp]);
 
-  // Map intensity to a 0-1 factor for continuous carb scaling
-  // FTP-based: %FTP / 100, clamped to 0-1. 60% FTP → 0.6 IF.
-  // Zone-based: Z1 → 0.0, Z4 → 0.5, Z7 → 1.0
-  const intensityFactor = hasPower
-    ? Math.min(1, Math.max(0, intensityPercent / 100))
-    : zoneMetrics.intensityFactor;
+  // Zone slider position → %FTP-equivalent intensity, so power and
+  // non-power sports share one intensity scale downstream (substrate
+  // split, fueling rates, interval classification). 60% FTP and an
+  // endurance zone now mean the same thing.
+  const eqIntensityPercent = zoneToIntensityPercent(zoneMetrics.intensityFactor);
+  const intensityFactor = Math.min(1, Math.max(0,
+    (hasPower ? intensityPercent : eqIntensityPercent) / 100));
 
   // Calculate macros — pass intensityFactor so carb rates scale with effort
   const macros = useMemo(() => {
     if (!estimatedKcal || !weightKg) return null;
-    const isHighIntensity = hasPower ? intensityPercent >= 88 : zoneMetrics.effortLevel === 'hard';
+    const isHighIntensity = hasPower ? intensityPercent >= 88 : eqIntensityPercent >= 88;
     const wType = isHighIntensity ? 'interval' : 'endurance';
     return calculateWorkoutMacros(estimatedKcal, weightKg, durationMinutes, wType, intensityFactor);
-  }, [estimatedKcal, weightKg, durationMinutes, zoneValue, hasPower, intensityFactor, intensityPercent, zoneMetrics]);
+  }, [estimatedKcal, weightKg, durationMinutes, zoneValue, hasPower, intensityFactor, intensityPercent, zoneMetrics, eqIntensityPercent]);
 
-  // Estimate substrate oxidation (carb vs fat burn)
+  // Estimate substrate oxidation (carb vs fat burn) — same curve for
+  // power and zone-based sports
   const substrate = useMemo(() => {
     if (!estimatedKcal) return null;
-    return hasPower
-      ? estimateSubstrateOxidation(estimatedKcal, intensityPercent, null)
-      : estimateSubstrateOxidation(estimatedKcal, null, zoneMetrics.effortLevel);
-  }, [estimatedKcal, intensityPercent, zoneMetrics, hasPower]);
+    return estimateSubstrateOxidation(estimatedKcal,
+      hasPower ? intensityPercent : eqIntensityPercent, null);
+  }, [estimatedKcal, intensityPercent, eqIntensityPercent, hasPower]);
 
   const handleSportSelect = (sport) => {
     setSelectedSport(sport);
