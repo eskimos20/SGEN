@@ -746,6 +746,13 @@ public class IntervalsMirrorService {
         }
     }
 
+    /** True when the mirrored document was saved within maxAgeMinutes. */
+    public boolean docFresh(Long userId, String docKey, long maxAgeMinutes) {
+        var row = documentRepository.findByUserIdAndDocKey(userId, docKey).orElse(null);
+        return row != null && row.getUpdatedAt() != null
+                && row.getUpdatedAt().isAfter(java.time.LocalDateTime.now().minusMinutes(maxAgeMinutes));
+    }
+
     /** Read a mirrored document, or null when absent. */
     public JsonNode getDoc(Long userId, String docKey) {
         try {

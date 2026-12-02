@@ -26,16 +26,69 @@ public class IntervalsGearService {
     private final com.sgen.repository.IntervalsActivityRepository intervalsActivityRepository;
     private final com.sgen.service.garmin.GarminMergeService garminMergeService;
     private final com.sgen.service.garmin.GarminClientFactory garminClientFactory;
+    private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
     private final com.sgen.util.IntervalsApiRateLimiter rateLimiter;
 
+    private static final String GEAR_DOC_KEY = "gear";
+
+    /**
+     * Gear mirror freshness. Distance counters drift whenever a synced
+     * activity carries gear, so a short TTL keeps them current without an
+     * upstream GET per view. Writes refresh the doc immediately, so the
+     * TTL only covers changes made outside the app.
+     */
+    private static final int GEAR_DOC_TTL_MINUTES = 15;
+
+    /**
+     * Gear list, mirror-first for Garmin-connected users: fresh within
+     * {@link #GEAR_DOC_TTL_MINUTES} → local doc, else upstream GET →
+     * persist, falling back to the stale doc on API failure. Non-Garmin
+     * users always fetch live.
+     */
     public JsonNode fetchGear(String username) {
         ApiContext ctx = clientFactory.buildContext(userService, username);
+        Long uid = ctx.user.getId();
+        boolean garminConnected = garminClientFactory.isConnected(uid);
+        if (garminConnected && intervalsMirrorService.docFresh(uid, GEAR_DOC_KEY, GEAR_DOC_TTL_MINUTES)) {
+            var cached = intervalsMirrorService.getDoc(uid, GEAR_DOC_KEY);
+            if (cached != null) {
+                log.debug("SOURCE=DB user {} gear served from local mirror", username);
+                return cached;
+            }
+        }
         try {
             String json = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/gear", ctx.user.getIntervalsAthleteId());
-            return objectMapper.readTree(json);
+            var parsed = objectMapper.readTree(json);
+            if (garminConnected) intervalsMirrorService.saveDoc(uid, GEAR_DOC_KEY, parsed);
+            return parsed;
         } catch (Exception e) {
             log.error("Failed to fetch gear: {}", e.getMessage());
+            if (garminConnected) {
+                var cached = intervalsMirrorService.getDoc(uid, GEAR_DOC_KEY);
+                if (cached != null) {
+                    log.debug("SOURCE=DB user {} stale gear served from local mirror", username);
+                    return cached;
+                }
+            }
             throw new RuntimeException("Failed to fetch gear: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Re-fetch the gear doc after a successful write so the next read does
+     * not serve stale data. No-op for non-Garmin users — the doc only
+     * exists as part of the Garmin mirror.
+     */
+    private void refreshGearDoc(ApiContext ctx) {
+        if (!garminClientFactory.isConnected(ctx.user.getId())) return;
+        try {
+            String json = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/gear",
+                    ctx.user.getIntervalsAthleteId());
+            if (json != null) {
+                intervalsMirrorService.saveDoc(ctx.user.getId(), GEAR_DOC_KEY, objectMapper.readTree(json));
+            }
+        } catch (Exception e) {
+            log.debug("Gear mirror refresh after write skipped: {}", e.getMessage());
         }
     }
 
@@ -49,6 +102,7 @@ public class IntervalsGearService {
                     .bodyValue(gearData)
                     .retrieve().bodyToMono(String.class).block();
             log.info("Created gear for user {}: {}", username, gearData.get("name"));
+            refreshGearDoc(ctx);
             return objectMapper.readTree(json);
         } catch (Exception e) {
             log.error("Failed to create gear: {}", e.getMessage());
@@ -66,6 +120,7 @@ public class IntervalsGearService {
                     .bodyValue(gearData)
                     .retrieve().bodyToMono(String.class).block();
             log.info("Updated gear {} for user {}", gearId, username);
+            refreshGearDoc(ctx);
             return objectMapper.readTree(json);
         } catch (Exception e) {
             log.error("Failed to update gear {}: {}", gearId, e.getMessage());
@@ -89,6 +144,7 @@ public class IntervalsGearService {
         }
         gearMaintenanceService.deleteByGearId(gearId);
         log.info("Deleted maintenance records for gear {} for user {}", gearId, username);
+        refreshGearDoc(ctx);
     }
 
     public JsonNode updateActivityGear(String username, String activityId, String gearId) {
@@ -153,6 +209,7 @@ public class IntervalsGearService {
                     .bodyValue(updateData)
                     .retrieve().bodyToMono(String.class).block();
             log.info("Updated gear for activity {} to gear {} for user {}", activityId, gearId, username);
+            refreshGearDoc(ctx);
             return objectMapper.readTree(updatedJson);
         } catch (Exception e) {
             log.error("Failed to update activity {} gear: {}", activityId, e.getMessage());
@@ -216,6 +273,7 @@ public class IntervalsGearService {
                     .retrieve().bodyToMono(String.class).block();
             log.info("Updated gear for garmin activity {} (upstream {}) to {} for user {}",
                     activityId, upstreamId, gearId, username);
+            refreshGearDoc(ctx);
             return objectMapper.readTree(updatedJson);
         } catch (Exception e) {
             log.error("Failed to update garmin activity {} gear: {}", activityId, e.getMessage());

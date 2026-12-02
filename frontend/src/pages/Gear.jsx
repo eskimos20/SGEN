@@ -24,12 +24,13 @@ const Gear = () => {
     setLoading(true);
     setError('');
     try {
-      // Fetch active gear from Intervals.icu
-      const gearResponse = await api.get('/statistics/gear');
+      // Fetch active gear and maintenance records in parallel — the calls
+      // are independent (gear comes from Intervals.icu, maintenance is local)
+      const [gearResponse, maintenanceResponse] = await Promise.all([
+        api.get('/statistics/gear'),
+        api.get('/gear-maintenance')
+      ]);
       const activeGear = Array.isArray(gearResponse.data) ? gearResponse.data : [];
-      
-      // Fetch all maintenance records to find retired gear
-      const maintenanceResponse = await api.get('/gear-maintenance');
       const allMaintenance = Array.isArray(maintenanceResponse.data) ? maintenanceResponse.data : [];
       setMaintenance(allMaintenance);
       
