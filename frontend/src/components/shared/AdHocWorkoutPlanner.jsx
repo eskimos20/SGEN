@@ -34,8 +34,13 @@ const AdHocWorkoutPlanner = ({ sportSettings, weightKg, onKcalEstimated }) => {
     [currentSportSettings]
   );
 
-  // Zone metrics for non-FTP sports
-  const zoneMetrics = useMemo(() => getZoneMetrics(zoneValue, currentSportZones), [zoneValue, currentSportZones]);
+  // Zone metrics for non-FTP sports — MET is interpolated across the
+  // sport's own range (NordicSki burns far more than a walk at the same
+  // relative zone), falling back to a generic scale when unprofiled
+  const zoneMetrics = useMemo(() =>
+    getZoneMetrics(zoneValue, currentSportZones, currentSport?.types),
+    [zoneValue, currentSportZones, currentSport]
+  );
 
   // FTP for the chosen indoor/outdoor mode (indoor falls back to regular FTP)
   const effectiveFtp = useIndoorFtp && (currentSport?.indoorFtp || 0) > 0

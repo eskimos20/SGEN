@@ -311,15 +311,70 @@ export const DEFAULT_MET_VALUES = {
 };
 
 /**
+ * Sport-specific MET ranges, keyed by intervals.icu activity type.
+ * `min` is the approximate MET at zone 1, `max` at the top zone — the zone
+ * slider interpolates linearly between them. Anchored on the Compendium of
+ * Physical Activities (Ainsworth et al.): e.g. skate skiing at a moderate
+ * pace is ~9-12 MET, so the generic 4-9 scale badly undercounts it.
+ * Sports not listed fall back to the generic 4.0-9.0 range.
+ */
+export const SPORT_MET_PROFILES = {
+  Run:            { min: 7.0, max: 16.0 },
+  VirtualRun:     { min: 7.0, max: 16.0 },
+  TrailRun:       { min: 7.5, max: 16.5 },
+  NordicSki:      { min: 6.5, max: 19.0 },
+  SkiTouring:     { min: 6.0, max: 12.0 },
+  AlpineSki:      { min: 4.5, max: 9.0 },
+  Snowboard:      { min: 4.5, max: 9.0 },
+  IceSkate:       { min: 7.0, max: 15.0 },
+  SpeedSkate:     { min: 7.0, max: 15.0 },
+  Swim:           { min: 5.0, max: 14.0 },
+  OpenWaterSwim:  { min: 5.0, max: 14.0 },
+  Rowing:         { min: 4.5, max: 15.0 },
+  IndoorRow:      { min: 4.5, max: 15.0 },
+  Kayaking:       { min: 4.0, max: 12.0 },
+  Canoeing:       { min: 4.0, max: 12.0 },
+  SUP:            { min: 4.0, max: 11.0 },
+  Walk:           { min: 2.5, max: 6.5 },
+  Hike:           { min: 4.5, max: 9.5 },
+  MTB:            { min: 6.0, max: 14.0 },
+  GravelRide:     { min: 6.0, max: 14.0 },
+  Elliptical:     { min: 5.0, max: 10.0 },
+  Tennis:         { min: 5.0, max: 11.0 },
+  Padel:          { min: 6.0, max: 11.0 },
+  Soccer:         { min: 7.0, max: 13.0 },
+  WeightTraining: { min: 3.5, max: 6.0 },
+  Yoga:           { min: 2.0, max: 4.0 },
+};
+
+/** Generic MET range for sports without a profile (former fixed scale). */
+const GENERIC_MET_PROFILE = { min: 4.0, max: 9.0 };
+
+/**
+ * Pick the MET profile for a sport group: the first of its intervals.icu
+ * types with a defined profile wins, else the generic 4.0-9.0 range.
+ */
+const sportMetProfile = (sportTypes) => {
+  if (Array.isArray(sportTypes)) {
+    for (const t of sportTypes) {
+      if (SPORT_MET_PROFILES[t]) return SPORT_MET_PROFILES[t];
+    }
+  }
+  return GENERIC_MET_PROFILE;
+};
+
+/**
  * Get MET and intensity metrics for a zone slider value.
- * Uses the provided zone definitions (defaults to zoneUtils HR zones) and
- * treats MET as an approximate sport-independent intensity estimate, not a
- * scientifically exact mapping from HR or power.
+ * Uses the provided zone definitions (defaults to zoneUtils HR zones).
+ * MET is interpolated across a sport-specific range (SPORT_MET_PROFILES),
+ * or the generic 4.0-9.0 range when the sport has no profile — it is an
+ * approximate estimate, not an exact mapping from HR or power.
  * @param {number} zoneValue - Zone value from slider (1.0 - zones.length)
  * @param {Array} [zones] - Zone definitions from zoneUtils (or fallback DEFAULT_HR_ZONES)
+ * @param {Array} [sportTypes] - intervals.icu types of the selected sport group
  * @returns {{ met: number, intensityFactor: number, effortLevel: string, zoneName: string, zoneLabel: string }}
  */
-export const getZoneMetrics = (zoneValue, zones = DEFAULT_HR_ZONES) => {
+export const getZoneMetrics = (zoneValue, zones = DEFAULT_HR_ZONES, sportTypes = null) => {
   const maxZone = zones.length;
   if (maxZone < 1) {
     return { met: 0, intensityFactor: 0, effortLevel: 'moderate', zoneName: '', zoneLabel: '' };
@@ -331,10 +386,10 @@ export const getZoneMetrics = (zoneValue, zones = DEFAULT_HR_ZONES) => {
 
   const lowerZone = zones[lowerIdx];
   const upperZone = zones[upperIdx] || lowerZone;
-  // Simple 4.0–9.0 MET scale from zone 1 to the last zone
-  const lowerMet = 4.0 + 5.0 * (lowerIdx / (maxZone - 1 || 1));
-  const upperMet = 4.0 + 5.0 * (upperIdx / (maxZone - 1 || 1));
-  const met = lowerMet + (upperMet - lowerMet) * frac;
+  // Interpolate MET across the sport's zone-1 to top-zone range
+  const profile = sportMetProfile(sportTypes);
+  const metAtZone = (idx) => profile.min + (profile.max - profile.min) * (idx / (maxZone - 1 || 1));
+  const met = metAtZone(lowerIdx) + (metAtZone(upperIdx) - metAtZone(lowerIdx)) * frac;
 
   // Map zone 1–N to intensityFactor 0–1
   const intensityFactor = Math.min(1, Math.max(0, (clamped - 1) / (maxZone - 1 || 1)));
@@ -493,5 +548,6 @@ export default {
   getZoneMetrics,
   ACTIVITY_LEVELS,
   EFFORT_LEVELS,
-  DEFAULT_MET_VALUES
+  DEFAULT_MET_VALUES,
+  SPORT_MET_PROFILES
 };
