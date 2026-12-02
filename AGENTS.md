@@ -44,6 +44,10 @@
   ~24h via `fetchMirroredDoc`/`GarminSportSettingsService`), single-event
   fetch/update fallback, and all writes (activity upload/update/delete,
   gear, intervals, events, wellness).
+- Never persist PUT/POST response echoes to `intervals_athlete` — they are
+  slimmer docs (no sportSettings/custom_items). Always refetch the
+  canonical GET doc after a write, as `updateAthleteProfile` and
+  `updateAthleteSportSettings` do.
 - `garmin_`-prefixed ids are routed locally everywhere: detail view,
   update, delete (children first + daily-load row + upstream copy via
   `garmin_activities.intervals_activity_id`), interval writes
