@@ -117,11 +117,29 @@ public class FitnessModelService {
         recordIntervalsLoads(userId, activities, true);
     }
 
-    /** Same but optionally skips the expensive EMA recompute (backfill loops). */
+    /**
+     * Same but optionally flags a debounced EMA recompute (backfill loops
+     * pass false and recompute once at the end). Dedup candidates are
+     * scoped to the activity window, and the series is only flagged when
+     * a day's load actually changed.
+     */
     @Transactional
     public void recordIntervalsLoads(Long userId, JsonNode activities, boolean recompute) {
         if (activities == null || !activities.isArray()) return;
-        List<GarminActivity> localGarmin = localRealActivities(userId);
+        LocalDate minD = null, maxD = null;
+        for (JsonNode a : activities) {
+            String ds = a.path("start_date_local").asText("");
+            if (ds.length() < 10) continue;
+            try {
+                LocalDate d = LocalDate.parse(ds.substring(0, 10));
+                if (minD == null || d.isBefore(minD)) minD = d;
+                if (maxD == null || d.isAfter(maxD)) maxD = d;
+            } catch (Exception ignored) {}
+        }
+        List<GarminActivity> localGarmin = minD != null
+                ? localRealActivities(userId,
+                        minD.minusDays(1).atStartOfDay(), maxD.plusDays(2).atStartOfDay())
+                : List.of();
         int skippedDup = 0;
         Map<LocalDate, double[]> byDay = new HashMap<>();
         for (JsonNode a : activities) {
@@ -135,15 +153,20 @@ public class FitnessModelService {
             acc[0] += load;
             acc[1]++;
         }
+        var changed = new java.util.concurrent.atomic.AtomicBoolean(false);
         byDay.forEach((d, acc) -> {
             UserDailyLoad row = dailyLoadRepository
                     .findByUserIdAndLoadDateAndSource(userId, d, "INTERVALS")
                     .orElseGet(() -> UserDailyLoad.builder().userId(userId).loadDate(d).source("INTERVALS").build());
-            row.setTrainingLoad(acc[0]);
-            row.setActivityCount((int) acc[1]);
-            dailyLoadRepository.save(row);
+            if (row.getTrainingLoad() == null || Math.abs(row.getTrainingLoad() - acc[0]) > 0.001
+                    || row.getActivityCount() == null || row.getActivityCount() != (int) acc[1]) {
+                row.setTrainingLoad(acc[0]);
+                row.setActivityCount((int) acc[1]);
+                dailyLoadRepository.save(row);
+                changed.set(true);
+            }
         });
-        recompute(userId);
+        if (recompute && changed.get()) markForRecompute(userId);
     }
 
     /**
@@ -159,7 +182,10 @@ public class FitnessModelService {
     @Transactional
     public void recordIntervalsLoadForDate(Long userId, java.time.LocalDate date) {
         try {
-            List<GarminActivity> localGarmin = localRealActivities(userId);
+            // Dedup candidates can only match the surrounding days — the
+            // isDuplicateOfLocal heuristic compares start times and durations.
+            List<GarminActivity> localGarmin = localRealActivities(userId,
+                    date.minusDays(1).atStartOfDay(), date.plusDays(2).atStartOfDay());
             double sum = 0;
             int count = 0;
             for (var row : intervalsActivityRepository
@@ -179,7 +205,10 @@ public class FitnessModelService {
             UserDailyLoad row = dailyLoadRepository
                     .findByUserIdAndLoadDateAndSource(userId, date, "INTERVALS").orElse(null);
             if (count == 0) {
-                if (row != null) dailyLoadRepository.delete(row);
+                if (row != null) {
+                    dailyLoadRepository.delete(row);
+                    pendingRecompute.add(userId);
+                }
                 return;
             }
             if (row == null) {
@@ -196,24 +225,23 @@ public class FitnessModelService {
 
     /**
      * Seed the EMA from Intervals' last known ctl/atl so the local series
-     * continues seamlessly instead of starting at zero. Only writes a seed
-     * row when nothing exists before that date.
+     * continues seamlessly instead of starting at zero. Reads only the
+     * newest handful of mirrored wellness rows — the seed always copies
+     * the latest value, so there is no reason to parse the full range.
+     * Writes a seed row only when nothing exists before that date.
      */
     @Transactional
-    public void seedFromIntervalsWellness(Long userId, JsonNode wellness) {
-        if (wellness == null || !wellness.isArray()) return;
+    public void seedFitnessBaselineIfNeeded(Long userId) {
         JsonNode latest = null;
-        for (JsonNode w : wellness) {
-            if (w.path("ctl").asDouble(0) > 0 && latest == null) latest = w;
-            if (w.path("ctl").asDouble(0) > 0) {
-                if (latest == null || w.path("id").asText("").compareTo(latest.path("id").asText("")) > 0) {
-                    latest = w;
-                }
-            }
+        for (var w : wellnessRepository.findTop30ByUserIdOrderByWellnessDateDesc(userId)) {
+            try {
+                var p = objectMapper.readTree(w.getPayloadJson());
+                if (p.path("ctl").asDouble(0) > 0) { latest = p; break; }
+            } catch (Exception ignored) {}
         }
         if (latest == null) return;
         LocalDate seedDate;
-        try { seedDate = LocalDate.parse(latest.path("id").asText().substring(0, 10)); }
+        try { seedDate = LocalDate.parse(latest.path("id").asText("").substring(0, 10)); }
         catch (Exception e) { return; }
         boolean exists = fitnessRepository
                 .findTopByUserIdAndFitnessDateBeforeOrderByFitnessDateDesc(userId, seedDate.plusDays(1))
@@ -235,10 +263,18 @@ public class FitnessModelService {
      * not counted as activities by Garmin Connect or Intervals.icu.
      */
     private List<GarminActivity> localRealActivities(Long userId) {
+        return localRealActivities(userId,
+                java.time.LocalDateTime.of(2000, 1, 1, 0, 0),
+                java.time.LocalDateTime.now().plusDays(1));
+    }
+
+    /** Same, scoped to a date window — dedup candidates can only match
+     *  sessions close in time, so callers should pass the narrowest
+     *  range covering their activities instead of scanning the table. */
+    private List<GarminActivity> localRealActivities(Long userId,
+            java.time.LocalDateTime from, java.time.LocalDateTime to) {
         return garminActivityRepository
-                .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
-                        userId, java.time.LocalDateTime.of(2000, 1, 1, 0, 0),
-                        java.time.LocalDateTime.now().plusDays(1))
+                .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(userId, from, to)
                 .stream()
                 .filter(a -> !Boolean.TRUE.equals(a.getManual()))
                 .collect(java.util.stream.Collectors.toList());
@@ -249,7 +285,6 @@ public class FitnessModelService {
     public void recompute(Long userId) {
         LocalDate from = LocalDate.now().minusDays(LOOKBACK_DAYS);
         boolean garminConnected = garminClientFactory.isConnected(userId);
-        List<UserDailyLoad> rows = dailyLoadRepository.findByUserIdAndLoadDateGreaterThanEqual(userId, from);
         // [ctlLoad, atlLoad] per day — Intervals splits them per activity
         // (e.g. WeightTraining contributes to fatigue but not fitness), so
         // the EMA must consume two separate series to match upstream.
@@ -297,7 +332,8 @@ public class FitnessModelService {
                 total.merge(d, new double[]{g.getTrainingLoad(), g.getTrainingLoad()}, ADD);
             }
         } else {
-            for (UserDailyLoad r : rows) {
+            for (UserDailyLoad r : dailyLoadRepository
+                    .findByUserIdAndLoadDateGreaterThanEqual(userId, from)) {
                 total.merge(r.getLoadDate(),
                         new double[]{r.getTrainingLoad(), r.getTrainingLoad()}, ADD);
             }
@@ -305,6 +341,16 @@ public class FitnessModelService {
         if (total.isEmpty()) return;
         // EMA must start from zero-load days too: walk each calendar day
         LocalDate first = total.keySet().iterator().next();
+        LocalDate today = LocalDate.now();
+        // Preload every fitness row the walk can touch — the day series
+        // itself plus the 7-day ramp lookbehind — in one query instead of
+        // two per-day lookups.
+        var existing = new HashMap<LocalDate, UserFitness>();
+        for (var r : fitnessRepository
+                .findByUserIdAndFitnessDateBetweenOrderByFitnessDateAsc(
+                        userId, first.minusDays(7), today)) {
+            existing.put(r.getFitnessDate(), r);
+        }
         // seed from previous fitness row if exists (continuity across lookback),
         // or from the seeded Intervals CTL/ATL baseline row
         double ctl = 0, atl = 0;
@@ -318,26 +364,43 @@ public class FitnessModelService {
         // Intervals.icu convention: exact exponential decay, not linear 1/tau
         double ctlFactor = 1 - Math.exp(-1.0 / 42);
         double atlFactor = 1 - Math.exp(-1.0 / 7);
-        for (LocalDate d = first; !d.isAfter(LocalDate.now()); d = d.plusDays(1)) {
+        var dirty = new java.util.ArrayList<UserFitness>();
+        for (LocalDate d = first; !d.isAfter(today); d = d.plusDays(1)) {
             double[] loads = total.getOrDefault(d, new double[]{0, 0});
-            double load = loads[1];
             ctl += (loads[0] - ctl) * ctlFactor;
             atl += (loads[1] - atl) * atlFactor;
             double tsb = ctl - atl;
             Double ramp = null;
-            UserFitness prev7 = fitnessRepository.findByUserIdAndFitnessDate(userId, d.minusDays(7)).orElse(null);
+            // Days already walked this run hold the updated entity — same
+            // semantics as the previous per-day repository reads.
+            UserFitness prev7 = existing.get(d.minusDays(7));
             if (prev7 != null) ramp = (ctl - prev7.getCtl()) / 7.0;
-            final double fCtl = ctl;
-            final LocalDate fd = d;
-            UserFitness row = fitnessRepository.findByUserIdAndFitnessDate(userId, fd)
-                    .orElseGet(() -> UserFitness.builder().userId(userId).fitnessDate(fd).build());
-            row.setDailyLoad(load);
-            row.setCtl(fCtl);
+            UserFitness row = existing.get(d);
+            if (row != null && rowUnchanged(row, loads[1], ctl, atl, tsb, ramp)) continue;
+            if (row == null) {
+                row = UserFitness.builder().userId(userId).fitnessDate(d).build();
+                existing.put(d, row); // later days see it via the ramp lookup
+            }
+            row.setDailyLoad(loads[1]);
+            row.setCtl(ctl);
             row.setAtl(atl);
             row.setTsb(tsb);
             row.setRampRate(ramp);
-            fitnessRepository.save(row);
+            dirty.add(row);
         }
+        fitnessRepository.saveAll(dirty);
+    }
+
+    /** Nothing to write when the recomputed values match the stored row. */
+    private boolean rowUnchanged(UserFitness row, double load, double ctl,
+                                 double atl, double tsb, Double ramp) {
+        return eq(row.getDailyLoad(), load) && eq(row.getCtl(), ctl)
+                && eq(row.getAtl(), atl) && eq(row.getTsb(), tsb)
+                && java.util.Objects.equals(row.getRampRate(), ramp);
+    }
+
+    private boolean eq(Double a, double b) {
+        return a != null && Math.abs(a - b) < 1e-6;
     }
 
 }

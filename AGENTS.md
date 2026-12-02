@@ -55,6 +55,19 @@
 - `garmin_activities.intervals_activity_id` links a Garmin activity to its
   uploaded Intervals copy — set by `GarminFileService` after FIT upload and
   lazily by `pushToIntervalsCopy`/gear update via the time-match heuristic.
+- `IntervalsMirrorService.topUpMirror` is the single incremental mirror
+  refresh (activities + events + wellness), throttled to one run per 10 min
+  per user; every read path calls it before serving. Upserts are
+  change-detected — an identical merged payload skips the write AND the
+  daily-load recompute. Locally created events keep negative ids; upstream
+  copies merge into the local row via `sgen_intervals_id` (never a second
+  row) and are protected from `pruneEvents`.
+- Daily-load bookkeeping is incremental: mirror writes call
+  `recordIntervalsLoadForDate` for their day, every `garmin_activities`
+  mutation calls `rebuildGarminLoads`, and `recordIntervalsLoads`
+  (fetch/backfill) only writes changed days and flags a debounced EMA
+  recompute — `recompute` preloads the series in one query and skips
+  unchanged rows.
 - `IntervalsBackfillService` runs on a dedicated single-thread executor —
   `@Async` does NOT work here (self-invocation + no @EnableAsync). The
   HTTP endpoint must return immediately; never run the import inline.

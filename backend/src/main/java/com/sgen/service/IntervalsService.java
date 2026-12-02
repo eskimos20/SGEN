@@ -278,23 +278,7 @@ public class IntervalsService {
             log.error("Failed to calculate FTP/VO2Max: {}", e.getMessage(), e);
         }
 
-        // Merge locally stored Garmin activities + feed the local fitness model
-        try {
-            Long uid = ctx.user.getId();
-            JsonNode acts = (JsonNode) allData.get("activities");
-            recordTrailingLoadDays(uid, ctx, oldest, newest);
-            fitnessModelService.recordIntervalsLoads(uid, acts);
-            var wellnessMirror = objectMapper.createArrayNode();
-            for (var m : intervalsMirrorService.findWellnessPayloads(uid,
-                    java.time.LocalDate.now().minusDays(400), java.time.LocalDate.now())) {
-                wellnessMirror.add(objectMapper.valueToTree(m));
-            }
-            fitnessModelService.seedFromIntervalsWellness(uid, wellnessMirror);
-            garminMergeService.mergeActivities(uid, acts);
-            fitnessModelService.rebuildGarminLoads(uid, (JsonNode) allData.get("activities"));
-        } catch (Exception e) {
-            log.warn("Garmin merge skipped: {}", e.getMessage());
-        }
+        syncLocalTrainingModel(ctx.user.getId(), ctx, oldest, newest, allData);
 
         allData.put("fetchedAt", java.time.LocalDateTime.now().toString());
         allData.put("dateRange", Map.of("oldest", oldest, "newest", newest));
@@ -383,6 +367,28 @@ public class IntervalsService {
             }
         } catch (Exception e) {
             log.warn("Trailing load days recording failed: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Feed the fetched activities into the local training model and merge
+     * locally stored Garmin sessions into the response. Daily-load rows
+     * are maintained incrementally — mirror writes record their day via
+     * recordIntervalsLoadForDate and every garmin_activities mutation
+     * calls rebuildGarminLoads — so this block only reconciles INTERVALS
+     * loads for the fetched window, seeds the CTL/ATL baseline while the
+     * series is still empty, and merges the response.
+     */
+    private void syncLocalTrainingModel(Long uid, ApiContext ctx, String oldest,
+                                        String newest, Map<String, Object> allData) {
+        try {
+            JsonNode acts = (JsonNode) allData.get("activities");
+            recordTrailingLoadDays(uid, ctx, oldest, newest);
+            fitnessModelService.recordIntervalsLoads(uid, acts);
+            fitnessModelService.seedFitnessBaselineIfNeeded(uid);
+            garminMergeService.mergeActivities(uid, acts);
+        } catch (Exception e) {
+            log.warn("Local training model sync skipped: {}", e.getMessage());
         }
     }
 

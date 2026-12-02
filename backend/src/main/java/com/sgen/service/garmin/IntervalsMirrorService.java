@@ -41,14 +41,57 @@ public class IntervalsMirrorService {
     private final com.sgen.service.IntervalsApiClient intervalsApi;
 
     /**
-     * Incremental mirror top-up: fetches Intervals activities newer than the
-     * mirror's newest start_date (minus a 14-day overlap for late arrivals)
-     * and upserts them. Needed because the Garmin Health API never forwards
-     * third-party (Zwift/Strava) activities via push — they only reach us
-     * through Intervals. Read-path callers wrap this in try/catch so a
-     * failure never blocks serving the mirror.
+     * Minimum interval between mirror top-ups per user. Every read path
+     * calls {@link #topUpMirror} before serving — without throttling, each
+     * page load would cost upstream GETs plus the full
+     * upsert/link/hydrate/prune cascade.
      */
-    public void topUpActivities(Long userId,
+    private static final java.time.Duration TOP_UP_INTERVAL = java.time.Duration.ofMinutes(10);
+
+    /** Rolling event-sync window: recent history + planned workouts ahead. */
+    private static final int EVENTS_LOOKBACK_DAYS = 30;
+    private static final int EVENTS_LOOKAHEAD_DAYS = 180;
+
+    /** userId -> last top-up start. In-memory: a restart simply tops up again. */
+    private final java.util.Map<Long, java.time.Instant> lastTopUp =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * True when this user is due for a top-up. Marks the slot atomically so
+     * concurrent requests cannot run two top-ups at once, and marks it
+     * <em>before</em> the work starts so a slow or failed run never turns
+     * into a retry storm — the mirror keeps serving local data meanwhile.
+     */
+    private synchronized boolean topUpDue(Long userId) {
+        var now = java.time.Instant.now();
+        var last = lastTopUp.get(userId);
+        if (last != null && last.plus(TOP_UP_INTERVAL).isAfter(now)) return false;
+        lastTopUp.put(userId, now);
+        return true;
+    }
+
+    /**
+     * Incremental mirror top-up: activities, events and wellness, at most
+     * once per {@link #TOP_UP_INTERVAL} per user. Called on the read path
+     * (inside try/catch by callers) so a failure must never block serving
+     * the mirror.
+     */
+    public void topUpMirror(Long userId,
+            org.springframework.web.reactive.function.client.WebClient client,
+            String athleteId, String newest) throws Exception {
+        if (!topUpDue(userId)) return;
+        topUpActivities(userId, client, athleteId, newest);
+        topUpEvents(userId, client, athleteId);
+    }
+
+    /**
+     * Fetches Intervals activities newer than the mirror's newest
+     * start_date (minus a 14-day overlap for late arrivals) and upserts
+     * them. Needed because the Garmin Health API never forwards
+     * third-party (Zwift/Strava) activities via push — they only reach us
+     * through Intervals.
+     */
+    private void topUpActivities(Long userId,
             org.springframework.web.reactive.function.client.WebClient client,
             String athleteId, String newest) throws Exception {
         var newestRow = activityRepository.findTop1ByUserIdOrderByStartDateLocalDesc(userId).orElse(null);
@@ -75,27 +118,7 @@ public class IntervalsMirrorService {
             catch (Exception e) { log.debug("Incremental mirror refresh skipped one row: {}", e.getMessage()); }
         }
         deleteMirrorCopies(userId, copyIds);
-        // Hydrate streams/intervals for newly mirrored activities — the
-        // mirror is the only data source for Garmin-connected users, and
-        // detail views render empty power/decoupling graphs without them.
-        for (var node : root) {
-            String aid = node.path("id").asText("");
-            if (aid.isBlank() || copyIds.contains(aid)) continue;
-            try {
-                if (streamsRepository.findByUserIdAndActivityId(userId, aid)
-                        .map(s -> s.getStreamsJson() != null).orElse(false)) continue;
-                String streamsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/streams", aid);
-                String intervalsJson = null;
-                try {
-                    intervalsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/intervals", aid);
-                } catch (Exception e) { log.debug("No intervals for {}: {}", aid, e.getMessage()); }
-                saveStreams(userId, aid,
-                        streamsJson != null ? objectMapper.readTree(streamsJson) : null,
-                        intervalsJson != null ? objectMapper.readTree(intervalsJson) : null);
-            } catch (Exception e) {
-                log.debug("Top-up streams hydration skipped for {}: {}", aid, e.getMessage());
-            }
-        }
+        hydrateMissingStreams(userId, client, root, copyIds);
         if (saved > 0) {
             log.debug("Activity mirror top-up: {} rows from Intervals (oldest {}) for user {}",
                     saved, oldest, userId);
@@ -119,6 +142,65 @@ public class IntervalsMirrorService {
     }
 
     /**
+     * Hydrates streams/intervals for newly mirrored activities — the
+     * mirror is the only data source for Garmin-connected users, and
+     * detail views render empty power/decoupling graphs without them.
+     */
+    private void hydrateMissingStreams(Long userId,
+            org.springframework.web.reactive.function.client.WebClient client,
+            JsonNode activities, java.util.Set<String> copyIds) {
+        for (var node : activities) {
+            String aid = node.path("id").asText("");
+            if (aid.isBlank() || copyIds.contains(aid)) continue;
+            try {
+                if (streamsRepository.findByUserIdAndActivityId(userId, aid)
+                        .map(s -> s.getStreamsJson() != null).orElse(false)) continue;
+                String streamsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/streams", aid);
+                String intervalsJson = null;
+                try {
+                    intervalsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/intervals", aid);
+                } catch (Exception e) { log.debug("No intervals for {}: {}", aid, e.getMessage()); }
+                saveStreams(userId, aid,
+                        streamsJson != null ? objectMapper.readTree(streamsJson) : null,
+                        intervalsJson != null ? objectMapper.readTree(intervalsJson) : null);
+            } catch (Exception e) {
+                log.debug("Top-up streams hydration skipped for {}: {}", aid, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Rolling-window event sync on the same throttle as the activity
+     * top-up. Upstream events absent from the mirror are saved, events
+     * created locally keep their negative local ids (saveEvents merges the
+     * upstream copy via {@code sgen_intervals_id} instead of duplicating
+     * the row), and mirror rows deleted upstream are pruned.
+     */
+    private void topUpEvents(Long userId,
+            org.springframework.web.reactive.function.client.WebClient client,
+            String athleteId) {
+        try {
+            var oldest = java.time.LocalDate.now().minusDays(EVENTS_LOOKBACK_DAYS);
+            var newest = java.time.LocalDate.now().plusDays(EVENTS_LOOKAHEAD_DAYS);
+            var events = intervalsApi.getJson(client, uriBuilder -> uriBuilder
+                    .path("/api/v1/athlete/{id}/events")
+                    .queryParam("oldest", oldest)
+                    .queryParam("newest", newest)
+                    .build(athleteId));
+            if (events == null || !events.isArray()) return;
+            saveEvents(userId, events);
+            var keepIds = new java.util.HashSet<String>();
+            for (var ev : events) {
+                String id = ev.path("id").asText("");
+                if (!id.isBlank()) keepIds.add(id);
+            }
+            pruneEvents(userId, oldest.atStartOfDay(), newest.plusDays(1).atStartOfDay(), keepIds);
+        } catch (Exception e) {
+            log.debug("Events top-up skipped: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Link local Garmin activities to their upstream Intervals copies so the
      * fitness model can skip sessions Intervals already scores, and return
      * the upstream ids that must never be mirrored. Uploaded copies start
@@ -128,6 +210,7 @@ public class IntervalsMirrorService {
     private java.util.Set<String> linkGarminActivities(Long userId, JsonNode root,
             java.time.LocalDate oldest, String newest) {
         var copyIds = new java.util.HashSet<String>();
+        boolean linkedNew = false;
         try {
             var gacts = garminActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
@@ -157,12 +240,16 @@ public class IntervalsMirrorService {
                         g.setIntervalsActivityId(upId);
                         garminActivityRepository.save(g);
                         copyIds.add(upId);
+                        linkedNew = true;
                     }
                 }
             }
         } catch (Exception e) {
             log.debug("Garmin-upstream linking skipped: {}", e.getMessage());
         }
+        // A new link flips that Garmin session's day to "covered by
+        // Intervals" — the fitness EMA skips it on the next recompute.
+        if (linkedNew) fitnessModelService.markForRecompute(userId);
         return copyIds;
     }
 
@@ -442,6 +529,8 @@ public class IntervalsMirrorService {
      * Merge a partial (fields-limited) Intervals activity payload into the
      * stored row — used by endpoints that only request a subset of fields so
      * the full payload is never clobbered. Creates the row when missing.
+     * Skips the write (and the daily-load recompute) when the merged payload
+     * is identical to the stored one.
      */
     public void mergeActivityPayload(Long userId, JsonNode a) {
         try {
@@ -456,7 +545,9 @@ public class IntervalsMirrorService {
             row.setTrainingLoad(merged.path("icu_training_load").asDouble(0));
             if (merged.hasNonNull("type")) row.setActivityType(merged.get("type").asText());
             sanitizePayloadPii(merged);
-            row.setPayloadJson(objectMapper.writeValueAsString(merged));
+            String newPayload = objectMapper.writeValueAsString(merged);
+            if (row.getId() != null && newPayload.equals(row.getPayloadJson())) return;
+            row.setPayloadJson(newPayload);
             activityRepository.save(row);
             // Any ingest path updates that day's INTERVALS daily load —
             // the fitness model reads it on the next recompute.
@@ -515,7 +606,13 @@ public class IntervalsMirrorService {
     }
 
 
-    /** Persist every event in an Intervals events array. */
+    /**
+     * Persist every event in an Intervals events array. Upstream copies of
+     * locally created events (linked via {@code sgen_intervals_id} in the
+     * local payload) merge into the local-master row instead of creating a
+     * second row keyed by the upstream id — without this the calendar would
+     * show every locally created event twice.
+     */
     public void saveEvents(Long userId, JsonNode events) {
         if (events == null || !events.isArray() || events.isEmpty()) return;
         var ids = new java.util.ArrayList<String>();
@@ -529,10 +626,16 @@ public class IntervalsMirrorService {
                 existing.put(r.getEventId(), r);
             }
         }
+        var linkedLocal = localEventRowsByUpstreamId(userId);
         for (JsonNode ev : events) {
             try {
                 String id = ev.path("id").asText("");
                 if (id.isBlank()) continue;
+                var localRow = linkedLocal.get(ev.path("id").asLong(Long.MIN_VALUE));
+                if (localRow != null) {
+                    mergeUpstreamEventIntoLocal(userId, localRow, ev);
+                    continue;
+                }
                 var row = existing.getOrDefault(id,
                         IntervalsEvent.builder().userId(userId).eventId(id).build());
                 String ds = ev.path("start_date_local").asText("");
@@ -544,6 +647,87 @@ public class IntervalsMirrorService {
             } catch (Exception e) {
                 log.debug("Mirror persist event failed: {}", e.getMessage());
             }
+        }
+    }
+
+    /**
+     * sgen_intervals_id -> local-master event row. The link only lives
+     * inside the payload, so the rows are scanned once per ingest batch —
+     * the table is small (one row per event).
+     */
+    private java.util.Map<Long, IntervalsEvent> localEventRowsByUpstreamId(Long userId) {
+        var map = new java.util.HashMap<Long, IntervalsEvent>();
+        for (var row : eventRepository.findByUserId(userId)) {
+            try {
+                long upstreamId = objectMapper.readTree(row.getPayloadJson())
+                        .path("sgen_intervals_id").asLong(Long.MIN_VALUE);
+                if (upstreamId != Long.MIN_VALUE) map.put(upstreamId, row);
+            } catch (Exception ignored) {}
+        }
+        return map;
+    }
+
+    /**
+     * Merge the upstream copy into its local-master row so upstream edits
+     * propagate. The negative local id stays authoritative — it is what
+     * calendar_events and garmin_workout_pushes reference. Also drops any
+     * legacy duplicate row keyed by the upstream id (written before the
+     * link existed).
+     */
+    private void mergeUpstreamEventIntoLocal(Long userId, IntervalsEvent localRow, JsonNode upstream) {
+        try {
+            String upstreamId = upstream.path("id").asText("");
+            var dup = eventRepository.findByUserIdAndEventId(userId, upstreamId).orElse(null);
+            if (dup != null && !dup.getId().equals(localRow.getId())) {
+                eventRepository.delete(dup);
+            }
+            var local = (ObjectNode) objectMapper.readTree(localRow.getPayloadJson());
+            var incoming = (ObjectNode) upstream.deepCopy();
+            incoming.remove("id"); // the negative local id stays authoritative
+            local.setAll(incoming);
+            local.put("sgen_local", true);
+            local.put("sgen_intervals_id", upstream.path("id").asLong());
+            sanitizePayloadPii(local);
+            localRow.setPayloadJson(objectMapper.writeValueAsString(local));
+            String ds = upstream.path("start_date_local").asText("");
+            if (ds.length() >= 19) localRow.setStartDateLocal(java.time.LocalDateTime.parse(ds.substring(0, 19)));
+            localRow.setCategory(upstream.path("category").asText(null));
+            eventRepository.save(localRow);
+        } catch (Exception e) {
+            log.debug("Upstream merge into local event failed: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Delete mirror events in [from,to] whose ids are absent from keepIds
+     * (removed upstream). Local-master events — negative ids or an
+     * {@code sgen_local} payload marker — are never pruned: the app owns
+     * them regardless of upstream state.
+     */
+    @org.springframework.transaction.annotation.Transactional
+    public void pruneEvents(Long userId, java.time.LocalDateTime from,
+                            java.time.LocalDateTime to, java.util.Set<String> keepIds) {
+        try {
+            for (var row : eventRepository
+                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(userId, from, to)) {
+                if (keepIds.contains(row.getEventId()) || isLocalEvent(row)) continue;
+                eventRepository.delete(row);
+                log.debug("Pruned mirror event {} (deleted upstream)", row.getEventId());
+            }
+        } catch (Exception e) {
+            log.debug("Mirror event prune failed: {}", e.getMessage());
+        }
+    }
+
+    /** Events created in the app carry a negative id or the sgen_local marker. */
+    private boolean isLocalEvent(IntervalsEvent row) {
+        try {
+            if (Integer.parseInt(row.getEventId()) < 0) return true;
+        } catch (Exception ignored) {}
+        try {
+            return objectMapper.readTree(row.getPayloadJson()).path("sgen_local").asBoolean(false);
+        } catch (Exception e) {
+            return false;
         }
     }
 

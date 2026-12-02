@@ -65,7 +65,7 @@ public class IntervalsEventService {
             // never forwarded by the Garmin Health API) reach the calendar too.
             try {
                 ApiContext topUpCtx = clientFactory.buildContext(userService, username);
-                intervalsMirrorService.topUpActivities(user.getId(), topUpCtx.client,
+                intervalsMirrorService.topUpMirror(user.getId(), topUpCtx.client,
                         topUpCtx.user.getIntervalsAthleteId(), newest);
             } catch (Exception e) {
                 log.debug("Calendar activity mirror top-up skipped: {}", e.getMessage());

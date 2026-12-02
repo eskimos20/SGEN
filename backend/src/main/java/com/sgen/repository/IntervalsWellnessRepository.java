@@ -14,6 +14,7 @@ public interface IntervalsWellnessRepository extends JpaRepository<IntervalsWell
     List<IntervalsWellness> findByUserIdAndWellnessDateIn(Long userId, List<LocalDate> wellnessDates);
     List<IntervalsWellness> findByUserIdAndWellnessDateBetweenOrderByWellnessDateAsc(
             Long userId, LocalDate from, LocalDate to);
+    List<IntervalsWellness> findTop30ByUserIdOrderByWellnessDateDesc(Long userId);
     void deleteByUserId(Long userId);
     long countByUserId(Long userId);
 }

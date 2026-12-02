@@ -81,14 +81,14 @@ public class IntervalsActivityFeedService {
     }
 
     /**
-     * Incremental mirror top-up for Garmin-connected users: fetch Intervals
-     * activities since just before the mirror's newest row (a 14-day overlap
-     * covers activities uploaded to Intervals days after they were done —
-     * e.g. delayed Zwift syncs) and upsert them into the mirror.
+     * Incremental mirror top-up for Garmin-connected users (throttled
+     * internally): activities since just before the mirror's newest row —
+     * a 14-day overlap covers activities uploaded to Intervals days after
+     * they were done, e.g. delayed Zwift syncs — plus events and wellness.
      */
     private void refreshNewFromApi(ApiContext ctx, Long uid, String newest) {
         try {
-            intervalsMirrorService.topUpActivities(uid, ctx.client,
+            intervalsMirrorService.topUpMirror(uid, ctx.client,
                     ctx.user.getIntervalsAthleteId(), newest);
         } catch (Exception e) {
             log.debug("Incremental activity mirror refresh skipped: {}", e.getMessage());
