@@ -322,7 +322,7 @@ export const SPORT_MET_PROFILES = {
   Run:            { min: 7.0, max: 16.0 },
   VirtualRun:     { min: 7.0, max: 16.0 },
   TrailRun:       { min: 7.5, max: 16.5 },
-  NordicSki:      { min: 6.5, max: 19.0 },
+  NordicSki:      { min: 7.5, max: 19.0 },
   SkiTouring:     { min: 6.0, max: 12.0 },
   AlpineSki:      { min: 4.5, max: 9.0 },
   Snowboard:      { min: 4.5, max: 9.0 },
