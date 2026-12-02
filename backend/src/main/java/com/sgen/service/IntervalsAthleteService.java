@@ -159,11 +159,15 @@ public class IntervalsAthleteService {
                 }
                 result = echo;
                 // Keep the athlete mirror fresh — Garmin-connected users
-                // read settings/profile from it.
+                // read settings/profile from it. The PUT echo is a slimmer
+                // doc (no sportSettings/custom_items), so refetch the full
+                // athlete doc rather than persisting the echo.
                 if (garminClientFactory.isConnected(ctx.user.getId())) {
                     try {
+                        String fresh = intervalsApi.getString(ctx.client,
+                                "/api/v1/athlete/{id}", ctx.user.getIntervalsAthleteId());
                         intervalsMirrorService.saveAthleteProfile(
-                                ctx.user.getId(), responseJson, null);
+                                ctx.user.getId(), fresh, null);
                     } catch (Exception ignored) {}
                 }
             }
