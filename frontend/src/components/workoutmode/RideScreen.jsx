@@ -84,7 +84,9 @@ const RideScreen = ({
           {session && !finished && (
             <div className="text-right">
               <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">
-                {(paused || autoPaused) && (
+                {!sessionState.started ? (
+                  <span className="text-sm sm:text-base font-semibold text-red-600 animate-pulse">Start Pedaling – </span>
+                ) : (paused || autoPaused) && (
                   <span className="text-sm sm:text-base font-semibold text-red-600 animate-pulse">Paused – </span>
                 )}
                 {fmt(elapsed)}
@@ -139,13 +141,6 @@ const RideScreen = ({
         )}
       </div>
 
-      {/* Pedal hint before the first pedal stroke — the armed session
-          waits for the rider to auto-start the clock. */}
-      {session && !sessionState.started && !ended && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-center text-sm font-medium text-blue-700">
-          Start pedaling to begin the workout
-        </div>
-      )}
 
       {/* Telemetry tiles — Power lives here in its zone color, with
           %FTP + zone as the subline (was a separate hero block). */}
