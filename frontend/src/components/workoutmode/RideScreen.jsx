@@ -83,7 +83,12 @@ const RideScreen = ({
         <div className="flex items-center gap-3">
           {session && !finished && (
             <div className="text-right">
-              <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">{fmt(elapsed)}</div>
+              <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">
+                {(paused || autoPaused) && (
+                  <span className="text-sm sm:text-base font-semibold text-red-600 animate-pulse">Paused – </span>
+                )}
+                {fmt(elapsed)}
+              </div>
               <div className="text-[10px] uppercase tracking-wider text-gray-400">elapsed</div>
             </div>
           )}
@@ -134,11 +139,11 @@ const RideScreen = ({
         )}
       </div>
 
-      {/* Pedal hint / auto-pause banner — also shown before the first
-          pedal stroke while the armed session waits to auto-start. */}
-      {(autoPaused || (session && !sessionState.started)) && !ended && (
+      {/* Pedal hint before the first pedal stroke — the armed session
+          waits for the rider to auto-start the clock. */}
+      {session && !sessionState.started && !ended && (
         <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-center text-sm font-medium text-blue-700">
-          {elapsed === 0 ? 'Start pedaling to begin the workout' : 'Paused — pedal to continue'}
+          Start pedaling to begin the workout
         </div>
       )}
 

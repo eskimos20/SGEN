@@ -69,9 +69,11 @@ const WorkoutMode = () => {
     }
   }, [session, sessionState.started, telemetryState]);
 
-  // Leaving the page (route change) kills the session timer and drops
-  // every device link — devices auto-reconnect when the user returns.
-  useEffect(() => () => { disposeSession(); hub.detachAll(); }, [hub, disposeSession]);
+  // Leaving the page (route change) kills the session timer — but the
+  // device links stay up. The runtime is a module singleton, so the
+  // trainer/controllers keep their GATT connections while the user
+  // browses elsewhere; pagehide and explicit Disconnect do the drops.
+  useEffect(() => () => { disposeSession(); }, [disposeSession]);
 
   // Rider weight for vendor protocols — from user profile if present.
   const riderWeightKg = useCallback(() => user?.weightKg || user?.weight || 75, [user]);

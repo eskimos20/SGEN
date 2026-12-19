@@ -87,10 +87,12 @@ export class DeviceHub extends EventTarget {
   async detach(address) {
     const entry = this.devices.get(address);
     if (!entry) return;
-    try { entry.link.removeEventListener?.('ble', entry.bleHandler); } catch (_) { /* noop */ }
-    try { await entry.link.teardown?.() ?? entry.link.disconnect(); } catch (_) { /* already down */ }
+    // Remove BEFORE the slow teardown — a racing attach for the same
+    // address must not be clobbered by a late devices.delete.
     this.#forgetEntry(address, entry);
     this.#emitDevices();
+    try { entry.link.removeEventListener?.('ble', entry.bleHandler); } catch (_) { /* noop */ }
+    try { await entry.link.teardown?.() ?? entry.link.disconnect(); } catch (_) { /* already down */ }
   }
 
   #forgetEntry(address, entry) {
