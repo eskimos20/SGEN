@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, Search, ArrowLeft, Bike, Clock, Zap } from 'lucide-react';
+import { Calendar, Search, ArrowLeft, Clock, Zap } from 'lucide-react';
 import api from '../../api/axios';
 import { flattenSteps, calculateWorkoutMetrics } from '../../utils/workoutUtils';
 import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
@@ -22,9 +22,9 @@ const fmtDur = (s) => {
 const WorkoutPreview = ({ steps }) => {
   const flat = flattenSteps(steps || []);
   const total = flat.reduce((a, s) => a + (s.duration || 0), 0) || 1;
-  const maxPct = Math.max(120, ...flat.map((s) => Math.max(s.power?.value ?? 0, s.power?.end ?? 0))) * 1.1;
+  const maxPct = Math.max(100, ...flat.map((s) => Math.max(s.power?.value ?? 0, s.power?.end ?? 0)));
   return (
-    <div className="flex h-12 gap-px rounded overflow-hidden items-end bg-gray-100 p-1">
+    <div className="flex h-20 gap-px rounded overflow-hidden items-end bg-gray-100 p-1">
       {flat.map((s, i) => {
         const pct = s.power?.value ?? ((s.power?.start + s.power?.end) / 2) ?? 0;
         const hi = Math.max(s.power?.value ?? 0, s.power?.end ?? pct);
@@ -237,9 +237,6 @@ const WorkoutPicker = ({ todaysWorkouts, onSelect, onBack, trainerConnected, use
       {/* Today's scheduled */}
       {todaysWorkouts.length > 0 && (
         <div className="bg-gradient-to-r from-primary-50 to-blue-50 rounded-xl border border-primary-200 p-3 sm:p-6">
-          <h2 className="text-sm font-semibold text-primary-700 uppercase tracking-wide mb-3 flex items-center gap-2">
-            <Calendar size={14} /> Today's scheduled workout
-          </h2>
           <div className="space-y-3">
             {todaysWorkouts.map((e, i) => {
               const steps = e.workout_doc?.steps || [];
@@ -252,16 +249,16 @@ const WorkoutPicker = ({ todaysWorkouts, onSelect, onBack, trainerConnected, use
                   onClick={() => pick(e)}
                   className="w-full text-left bg-white border border-primary-200 hover:border-primary-400 hover:shadow-md rounded-xl p-4 transition group"
                 >
-                  <div className="flex items-center justify-between mb-3">
-                    <div>
-                      <div className="font-semibold text-gray-900 group-hover:text-primary-700 transition">{e.name || 'Workout'}</div>
-                      <div className="text-xs text-gray-500 flex items-center gap-3 mt-1">
-                        <span className="flex items-center gap-1"><Clock size={12} />{fmtDur(dur)}</span>
-                        {metrics?.tss != null && <span className="flex items-center gap-1"><Zap size={12} />{metrics.tss} TSS</span>}
-                      </div>
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <div className="flex items-baseline gap-2 min-w-0">
+                      <span className="shrink-0 text-xs font-semibold text-primary-700 uppercase tracking-wide flex items-center gap-1.5">
+                        <Calendar size={13} /> Today's scheduled workout
+                      </span>
+                      <span className="font-semibold text-gray-900 group-hover:text-primary-700 transition truncate">{e.name || 'Workout'}</span>
                     </div>
-                    <div className="w-11 h-11 rounded-full bg-primary-100 flex items-center justify-center">
-                      <Bike size={22} className="text-primary-600" />
+                    <div className="shrink-0 text-xs text-gray-500 flex items-center gap-3">
+                      <span className="flex items-center gap-1"><Clock size={12} />{fmtDur(dur)}</span>
+                      {metrics?.tss != null && <span className="flex items-center gap-1"><Zap size={12} />{metrics.tss} TSS</span>}
                     </div>
                   </div>
                   <WorkoutPreview steps={steps} />
