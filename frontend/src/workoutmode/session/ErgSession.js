@@ -7,7 +7,7 @@
  * and emits state for the ride screen.
  *
  * Events:
- *   'state'  — every tick: {elapsedSec, segmentIndex, segment,
+ *   'state'  — ~4 Hz: {elapsedSec, elapsedFloat, segmentIndex, segment,
  *                           targetWatts, biasWatts, remainingSec,
  *                           segmentRemainingSec, paused, finished}
  *   'shift'  — bias changed via controller: {biasWatts}
@@ -35,6 +35,8 @@ export class ErgSession extends EventTarget {
     this.writeIntervalMs = 2000;   // don't spam the trainer — write at most every 2 s
     this.lastWriteMs = 0;
     this.timer = null;
+    this.emitTimer = null;  // 4 Hz state pump so the UI clock/progress sweep smoothly
+    this.lastTickMs = 0;    // wall-clock of the last 1 Hz tick — sub-second fraction base
     this.startedAt = null;
     this.started = false;
     this.stopped = false;   // user ended early — resumable + savable
@@ -46,7 +48,9 @@ export class ErgSession extends EventTarget {
     this.startedAt = Date.now();
     this.started = true;
     try { await this.trainer.sendControl({ opcode: 0x07, params: new Uint8Array(0) }); } catch (_) { /* start/resume best effort */ }
+    this.lastTickMs = Date.now();
     this.timer = setInterval(() => this.#tick(), 1000);
+    this.emitTimer = setInterval(() => this.#emitState(), 250);
     this.#emitState();
   }
 
@@ -60,6 +64,7 @@ export class ErgSession extends EventTarget {
 
   resume() {
     this.paused = false;
+    this.lastTickMs = Date.now();
     this.lastWrittenTarget = null; // force re-write of current target
     this.#emitState();
   }
@@ -85,7 +90,9 @@ export class ErgSession extends EventTarget {
    *  session stays resumable and the recording stays savable. */
   async stop() {
     clearInterval(this.timer);
+    clearInterval(this.emitTimer);
     this.timer = null;
+    this.emitTimer = null;
     this.stopped = true;
     try { await this.trainer.sendControl({ opcode: 0x08, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
     this.#emitState();
@@ -96,7 +103,9 @@ export class ErgSession extends EventTarget {
    *  reused; call when leaving the ride or replacing the session. */
   dispose() {
     clearInterval(this.timer);
+    clearInterval(this.emitTimer);
     this.timer = null;
+    this.emitTimer = null;
     this.trainer = null;
   }
 
@@ -109,11 +118,14 @@ export class ErgSession extends EventTarget {
     this.autoPaused = false;
     this.lastWrittenTarget = null;
     try { await this.trainer.sendControl({ opcode: 0x07, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
+    this.lastTickMs = Date.now();
     this.timer = setInterval(() => this.#tick(), 1000);
+    this.emitTimer = setInterval(() => this.#emitState(), 250);
     this.#emitState();
   }
 
   async #tick() {
+    this.lastTickMs = Date.now();
     if (this.paused) { this.#emitState(); return; }
     if (this.finished) return;
 
@@ -136,7 +148,9 @@ export class ErgSession extends EventTarget {
     if (this.elapsedSec >= this.timeline.totalSec) {
       // Natural completion — not resumable, unlike a user stop.
       clearInterval(this.timer);
+      clearInterval(this.emitTimer);
       this.timer = null;
+      this.emitTimer = null;
       this.finished = true;
       this.stopped = false;
       try { await this.trainer.sendControl({ opcode: 0x08, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
@@ -179,20 +193,36 @@ export class ErgSession extends EventTarget {
     this.#emitState(hit);
   }
 
+  /** Elapsed ride time with a sub-second fraction, so UI countdowns,
+   *  progress bars and the graph cursor sweep smoothly and all reach
+   *  the segment boundary at the same instant. The fraction only
+   *  advances while the ride clock is actually running — it freezes
+   *  on pause/auto-pause/stop/finish. */
+  #elapsedFloat() {
+    const running = this.timer != null && this.started
+      && !this.paused && !this.stopped && !this.finished && !this.autoPaused;
+    if (!running) return this.elapsedSec;
+    return this.elapsedSec + Math.min(1, (Date.now() - this.lastTickMs) / 1000);
+  }
+
   #emitState(hit = this.timeline.segmentAt(this.elapsedSec)) {
+    const elapsedFloat = this.#elapsedFloat();
     this.dispatchEvent(new CustomEvent('state', {
       detail: {
         elapsedSec: this.elapsedSec,
+        elapsedFloat,
         totalSec: this.timeline.totalSec,
         segmentIndex: hit?.index ?? -1,
         segment: hit?.segment ?? null,
         segmentOffsetSec: hit?.offsetSec ?? 0,
-        // Floor convention: the second currently in progress counts as
-        // spent, so the countdown visibly reaches 0:00 on the last
-        // second instead of jumping straight from 0:01 to the next
-        // segment (same convention Zwift/TrainerRoad use).
-        segmentRemainingSec: hit ? Math.max(0, hit.segment.endSec - this.elapsedSec - 1) : 0,
-        targetWatts: this.lastWrittenTarget,
+        segmentRemainingSec: hit ? Math.max(0, hit.segment.endSec - elapsedFloat) : 0,
+        // The effective target (base + bias), not the write marker —
+        // lastWrittenTarget is nulled on every bias nudge to force a
+        // re-write, which would flash '—' in the UI until the next
+        // tick (and stay '—' while a button is held for repeat).
+        targetWatts: hit
+          ? Math.max(0, Math.round((this.timeline.targetAt(this.elapsedSec) ?? 0) + this.biasWatts))
+          : null,
         biasWatts: this.biasWatts,
         paused: this.paused,
         autoPaused: this.autoPaused,

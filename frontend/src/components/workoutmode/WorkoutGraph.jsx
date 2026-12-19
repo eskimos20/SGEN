@@ -15,14 +15,20 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, samples = [], ftp = 0 }) => {
   const cursorX = `${Math.min(100, (elapsedSec / total) * 100)}%`;
 
   // Live overlays — actual power (%FTP, same scale as the bars so the
-  // line rides on top of its target) and HR (fixed 50–200 bpm range).
+  // curve rides on top of its target) and HR (fixed 50–200 bpm range).
   // samples is a live, append-only array — length is the dep that
   // actually changes as new points arrive.
   const n = samples.length;
-  const powerPts = useMemo(() => (ftp > 0 ? samples
-    .filter((s) => (s.power ?? 0) > 0)
-    .map((s) => `${((s.sec / total) * 100).toFixed(2)},${(100 - Math.min(1, (s.power / ftp * 100) / scale) * 100).toFixed(2)}`)
-    .join(' ') : ''), [n, ftp, total, scale]);
+  const { powerLinePts, powerAreaPts } = useMemo(() => {
+    if (ftp <= 0) return { powerLinePts: '', powerAreaPts: '' };
+    const pts = samples
+      .filter((s) => (s.power ?? 0) > 0)
+      .map((s) => `${((s.sec / total) * 100).toFixed(2)},${(100 - Math.min(1, (s.power / ftp * 100) / scale) * 100).toFixed(2)}`);
+    if (!pts.length) return { powerLinePts: '', powerAreaPts: '' };
+    const line = pts.join(' ');
+    const area = `${pts[0].split(',')[0]},100 ${line} ${pts[pts.length - 1].split(',')[0]},100`;
+    return { powerLinePts: line, powerAreaPts: area };
+  }, [n, ftp, total, scale]);
   const hrPts = useMemo(() => samples
     .filter((s) => (s.hr ?? 0) > 0)
     .map((s) => `${((s.sec / total) * 100).toFixed(2)},${(100 - Math.min(1, Math.max(0, (s.hr - 50) / 150)) * 100).toFixed(2)}`)
@@ -68,15 +74,18 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, samples = [], ftp = 0 }) => {
         ))}
       </div>
 
-      {/* Live power + HR overlay — same plot area as the bars */}
+      {/* Live power + HR overlay — same plot area as the bars.
+          Power drawn Intervals-style: filled amber area + a bright
+          line on top so it stays visible over the zone bars. */}
       <svg
         className="absolute inset-x-3 top-3 bottom-7 pointer-events-none z-[5]"
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
       >
-        {powerPts && (
-          <polyline points={powerPts} fill="none" stroke="#3b82f6" strokeWidth="1.5"
-            strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity="0.95" />
+        {powerAreaPts && <polygon points={powerAreaPts} fill="#fbbf24" opacity="0.20" />}
+        {powerLinePts && (
+          <polyline points={powerLinePts} fill="none" stroke="#eab308" strokeWidth="2.5"
+            strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         )}
         {hrPts && (
           <polyline points={hrPts} fill="none" stroke="#ef4444" strokeWidth="1.5"
@@ -88,7 +97,7 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, samples = [], ftp = 0 }) => {
           lands exactly on the first bar's left edge. */}
       <div className="absolute inset-x-3 top-0 bottom-0 pointer-events-none z-10">
         <div
-          className="absolute top-0 bottom-0 w-[2px] bg-gray-900 transition-[left] duration-1000 ease-linear"
+          className="absolute top-0 bottom-0 w-[2px] bg-gray-900 transition-[left] duration-300 ease-linear"
           style={{ left: cursorX }}
         >
           <div className="absolute top-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-gray-900" />

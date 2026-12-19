@@ -58,10 +58,12 @@ const RideScreen = ({
   const segIdx = sessionState.segmentIndex ?? -1;
   const nextSeg = segIdx >= 0 ? segments[segIdx + 1] : null;
   const segZone = seg ? zoneColor((seg.startPct + seg.endPct) / 2) : null;
-  const segElapsed = seg ? (sessionState.elapsedSec || 0) - seg.startSec : 0;
-  // +1: the in-progress second counts toward progress so the bar
-  // actually fills to 100% during the segment's final second.
-  const segProgress = seg?.duration ? Math.min(1, (segElapsed + 1) / seg.duration) : 0;
+  // elapsedFloat carries a sub-second fraction (emitted ~4 Hz) so the
+  // countdown, progress bar and graph cursor all reach the segment
+  // boundary at the same instant.
+  const elapsedF = sessionState.elapsedFloat ?? sessionState.elapsedSec ?? 0;
+  const segElapsed = seg ? elapsedF - seg.startSec : 0;
+  const segProgress = seg?.duration ? Math.min(1, Math.max(0, segElapsed) / seg.duration) : 0;
 
   const pct = telemetry.powerWatts && workout.ftp ? Math.round((telemetry.powerWatts / workout.ftp) * 100) : null;
   const powerZone = pct != null ? zoneColor(pct) : null;
@@ -93,7 +95,7 @@ const RideScreen = ({
 
       {/* Workout graph */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
-        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsed} samples={samples || []} ftp={workout.ftp} />
+        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} samples={samples || []} ftp={workout.ftp} />
 
         {/* Segment progress strip */}
         {seg && (
@@ -109,13 +111,13 @@ const RideScreen = ({
                 </div>
               </div>
               <div className="text-right flex-shrink-0">
-                <div className="text-2xl font-bold tabular-nums text-gray-900">{fmt(sessionState.segmentRemainingSec || 0)}</div>
+                <div className="text-2xl font-bold tabular-nums text-gray-900">{fmt(Math.max(0, Math.ceil((sessionState.segmentRemainingSec ?? 0) - 0.001)))}</div>
                 <div className="text-[10px] uppercase tracking-wider text-gray-400">remaining</div>
               </div>
             </div>
             <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
               <div
-                className="h-full rounded-full transition-all duration-1000 ease-linear"
+                className="h-full rounded-full transition-all duration-300 ease-linear"
                 style={{ width: `${segProgress * 100}%`, backgroundColor: segZone?.color || '#3b82f6' }}
               />
             </div>
