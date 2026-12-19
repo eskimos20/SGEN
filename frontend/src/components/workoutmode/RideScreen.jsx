@@ -254,42 +254,61 @@ const RideScreen = ({
                   placeholder="How did it feel? Add a description for the activity…"
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
                 />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-3">
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1.5">RPE (1–10)</div>
-                    <div className="flex gap-1">
-                      {[1,2,3,4,5,6,7,8,9,10].map((v) => (
+                    <label className="text-xs font-medium text-gray-600 mb-1.5 block">RPE (Rate of Perceived Exertion)</label>
+                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                      {[
+                        { value: 1, bg: 'bg-emerald-500', ring: 'ring-emerald-300', label: 'Very light - Barely any effort' },
+                        { value: 2, bg: 'bg-emerald-400', ring: 'ring-emerald-200', label: 'Light - Easy breathing' },
+                        { value: 3, bg: 'bg-green-400', ring: 'ring-green-200', label: 'Moderate - Comfortable pace' },
+                        { value: 4, bg: 'bg-lime-400', ring: 'ring-lime-200', label: 'Somewhat hard - Slightly challenging' },
+                        { value: 5, bg: 'bg-yellow-400', ring: 'ring-yellow-200', label: 'Hard - Difficult to maintain' },
+                        { value: 6, bg: 'bg-amber-400', ring: 'ring-amber-200', label: 'Harder - Heavy breathing' },
+                        { value: 7, bg: 'bg-orange-400', ring: 'ring-orange-200', label: 'Very hard - Very challenging' },
+                        { value: 8, bg: 'bg-orange-500', ring: 'ring-orange-300', label: 'Extremely hard - Struggling' },
+                        { value: 9, bg: 'bg-red-500', ring: 'ring-red-300', label: 'Near max - Almost all out' },
+                        { value: 10, bg: 'bg-red-600', ring: 'ring-red-300', label: 'Maximum effort - All out' },
+                      ].map(({ value, bg, ring, label }) => (
                         <button
-                          key={v}
-                          onClick={() => setRpe(v === rpe ? 0 : v)}
-                          className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition ${
-                            rpe === v ? 'bg-primary-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-primary-300'
+                          key={value}
+                          type="button"
+                          onClick={() => setRpe(value === rpe ? 0 : value)}
+                          className={`py-1.5 rounded-lg text-xs font-bold transition-all touch-manipulation ${
+                            rpe === value
+                              ? `${bg} text-white ring-2 ${ring} scale-110 shadow-sm`
+                              : `${bg} text-white opacity-60 hover:opacity-80`
                           }`}
+                          title={label}
                         >
-                          {v}
+                          {value}
                         </button>
                       ))}
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1.5">Feel</div>
-                    <div className="flex gap-1">
+                    <label className="text-xs font-medium text-gray-600 mb-1.5 block">How did you feel?</label>
+                    <div className="flex gap-1.5">
                       {[
-                        { v: 1, emoji: '😫', label: 'Weak' },
-                        { v: 2, emoji: '😕', label: 'Below' },
-                        { v: 3, emoji: '😐', label: 'Normal' },
-                        { v: 4, emoji: '🙂', label: 'Good' },
-                        { v: 5, emoji: '💪', label: 'Strong' },
-                      ].map((f) => (
+                        { value: 1, emoji: '💪', label: 'Strong', bg: 'bg-purple-500', ring: 'ring-purple-300' },
+                        { value: 2, emoji: '😊', label: 'Good', bg: 'bg-green-500', ring: 'ring-green-300' },
+                        { value: 3, emoji: '😐', label: 'Normal', bg: 'bg-yellow-500', ring: 'ring-yellow-300' },
+                        { value: 4, emoji: '😕', label: 'Poor', bg: 'bg-orange-500', ring: 'ring-orange-300' },
+                        { value: 5, emoji: '😩', label: 'Weak', bg: 'bg-red-500', ring: 'ring-red-300' },
+                      ].map(({ value, emoji, label, bg, ring }) => (
                         <button
-                          key={f.v}
-                          onClick={() => setFeel(f.v === feel ? 0 : f.v)}
-                          title={f.label}
-                          className={`flex-1 py-1.5 rounded-md text-base transition ${
-                            feel === f.v ? 'bg-primary-100 border-2 border-primary-500' : 'bg-white border border-gray-200 hover:border-primary-300'
+                          key={value}
+                          type="button"
+                          onClick={() => setFeel(value === feel ? 0 : value)}
+                          className={`flex-1 py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all touch-manipulation ${
+                            feel === value
+                              ? `${bg} text-white ring-2 ${ring} scale-[1.03] shadow-sm`
+                              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                           }`}
+                          title={label}
                         >
-                          {f.emoji}
+                          <span className="text-base">{emoji}</span>
+                          <span className={`text-[10px] font-medium ${feel === value ? 'text-white/90' : 'text-gray-500'}`}>{label}</span>
                         </button>
                       ))}
                     </div>

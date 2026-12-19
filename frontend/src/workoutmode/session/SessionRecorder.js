@@ -90,7 +90,12 @@ export class SessionRecorder {
       workKj: this.workKj,
       tss: this.tss(ftp),
       ftp,
-      segments: segments.map((s) => ({ startSec: s.startSec, endSec: s.endSec, label: s.label || '' })),
+      segments: segments.map((s) => ({
+        startSec: s.startSec,
+        endSec: s.endSec,
+        label: s.label || '',
+        type: ((s.startPct + s.endPct) / 2) >= 76 ? 'WORK' : 'REST',
+      })),
       samples: this.samples,
     };
   }

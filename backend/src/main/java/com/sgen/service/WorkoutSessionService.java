@@ -89,6 +89,14 @@ public class WorkoutSessionService {
                 try { activityOpsService.updateActivity(username, activityId, updates); } catch (Exception e) {
                     log.warn("Post-upload activity update for {} failed: {}", activityId, e.getMessage());
                 }
+                // Write the workout timeline as activity intervals —
+                // this is what makes Intervals render the per-interval
+                // bar chart. Clip segments to what was actually ridden.
+                try {
+                    writeIntervals(username, activityId, body);
+                } catch (Exception e) {
+                    log.warn("Interval write for {} failed: {}", activityId, e.getMessage());
+                }
             }
         }
 
@@ -100,6 +108,35 @@ public class WorkoutSessionService {
             fitnessModelService.markForRecompute(userId);
         }
         return uploaded;
+    }
+
+    /**
+     * Push the workout's segment structure onto the uploaded activity
+     * as icu_intervals. Stream indices are 0-based sample positions:
+     * sample sec s ⇒ index s-1, so a segment [startSec,endSec) maps
+     * to indices [startSec, endSec-1], clipped to the recording.
+     */
+    private void writeIntervals(String username, String activityId, JsonNode body) {
+        int lastSec = 0;
+        for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
+        if (lastSec <= 0 || !body.path("segments").isArray()) return;
+
+        List<java.util.Map<String, Object>> intervals = new java.util.ArrayList<>();
+        for (JsonNode seg : body.path("segments")) {
+            int sIdx = Math.max(0, seg.path("startSec").asInt(0));
+            int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec) - 1;
+            if (eIdx <= sIdx) continue;
+            java.util.Map<String, Object> iv = new java.util.HashMap<>();
+            iv.put("start_index", sIdx);
+            iv.put("end_index", eIdx);
+            iv.put("type", seg.path("type").asText("WORK"));
+            String label = seg.path("label").asText("");
+            if (!label.isBlank()) iv.put("label", label);
+            intervals.add(iv);
+        }
+        if (!intervals.isEmpty()) {
+            activityOpsService.updateActivityIntervals(username, activityId, intervals, null);
+        }
     }
 
     // ── TCX encoder ───────────────────────────────────────────────
@@ -144,9 +181,18 @@ public class WorkoutSessionService {
         return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
 
-    /** One TCX lap covering samples with sec in [startSec, endSec). */
+    /** One TCX lap covering samples with sec in [startSec, endSec).
+     *  Laps without samples are skipped entirely — empty laps confuse
+     *  some parsers. */
     private void writeLap(StringBuilder sb, JsonNode body, Instant start,
                           int startSec, int endSec, String label) {
+        boolean hasSamples = false;
+        for (JsonNode s : body.path("samples")) {
+            int sec = s.path("sec").asInt();
+            if (sec >= startSec && sec < endSec) { hasSamples = true; break; }
+        }
+        if (!hasSamples) return;
+
         sb.append("  <Lap StartTime=\"").append(TCX_TIME.format(start.plusSeconds(startSec))).append("\">\n")
           .append("   <TotalTimeSeconds>").append(endSec - startSec).append("</TotalTimeSeconds>\n")
           .append("   <TriggerMethod>Manual</TriggerMethod>\n");
