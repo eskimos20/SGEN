@@ -70,11 +70,16 @@ export class SessionRecorder {
   /**
    * JSON payload for POST /api/workout/sessions — samples are the
    * 1 Hz recording the backend turns into a FIT/activity row.
+   * `extra` carries the rider-entered fields: description, rpe, feel.
+   * `segments` are the workout timeline boundaries so the backend can
+   * emit one TCX lap per interval (Intervals renders them as bars).
    */
-  toPayload(ftp) {
+  toPayload(ftp, extra = {}, segments = []) {
     return {
-      name: this.meta.name,
-      description: this.meta.description,
+      name: extra.name || this.meta.name,
+      description: extra.description ?? '',
+      rpe: extra.rpe ?? null,
+      feel: extra.feel ?? null,
       sportType: this.meta.sportType || 'bike',
       startedAt: this.startedAt.toISOString(),
       movingTimeSec: this.movingTimeSec,
@@ -85,6 +90,7 @@ export class SessionRecorder {
       workKj: this.workKj,
       tss: this.tss(ftp),
       ftp,
+      segments: segments.map((s) => ({ startSec: s.startSec, endSec: s.endSec, label: s.label || '' })),
       samples: this.samples,
     };
   }

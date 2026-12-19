@@ -70,9 +70,27 @@ public class WorkoutSessionService {
     public JsonNode uploadSession(Long userId, String username, JsonNode body) {
         byte[] tcx = buildTcx(body);
         String name = body.path("name").asText("SGEN Workout");
+        String description = body.path("description").asText("");
         String filename = "sgen-workout-" + Instant.now().getEpochSecond() + ".tcx";
         JsonNode uploaded = activityOpsService.uploadActivity(
-                username, tcx, filename, name, body.path("description").asText(null));
+                username, tcx, filename, name, description.isBlank() ? null : description);
+
+        // Rider-entered fields (name/description/RPE/Feel) ride along
+        // on a follow-up update — the multipart upload only takes
+        // name/description query params.
+        if (uploaded != null) {
+            String activityId = uploaded.path("id").asText("");
+            java.util.Map<String, Object> updates = new java.util.HashMap<>();
+            updates.put("name", name);
+            updates.put("description", description);
+            if (body.hasNonNull("rpe")) updates.put("icu_rpe", body.path("rpe").asInt());
+            if (body.hasNonNull("feel")) updates.put("feel", body.path("feel").asInt());
+            if (!activityId.isBlank()) {
+                try { activityOpsService.updateActivity(username, activityId, updates); } catch (Exception e) {
+                    log.warn("Post-upload activity update for {} failed: {}", activityId, e.getMessage());
+                }
+            }
+        }
 
         // Persist into the mirror immediately when Garmin-connected —
         // uploadActivity already does this, but the top-up path also
@@ -87,9 +105,10 @@ public class WorkoutSessionService {
     // ── TCX encoder ───────────────────────────────────────────────
 
     /**
-     * Minimal Training Center XML: one track with 1 Hz points carrying
-     * time, watts, cadence and HR. Enough for Intervals to compute all
-     * its metrics (power curve, decoupling, zones).
+     * Training Center XML: 1 Hz trackpoints carrying time, watts,
+     * cadence and HR — split into one <Lap> per workout segment when
+     * the timeline is provided, so Intervals renders the interval
+     * breakdown (per-interval bars) instead of a single flat lap.
      */
     private byte[] buildTcx(JsonNode body) {
         String name = escape(body.path("name").asText("SGEN Workout"));
@@ -99,13 +118,46 @@ public class WorkoutSessionService {
           .append("<TrainingCenterDatabase xmlns=\"http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2\" ")
           .append("xmlns:tp=\"http://www.garmin.com/xmlschemas/ActivityExtension/v2\">\n")
           .append(" <Activities><Activity Sport=\"Biking\">\n")
-          .append("  <Id>").append(TCX_TIME.format(start)).append("</Id>\n")
-          .append("  <Lap StartTime=\"").append(TCX_TIME.format(start)).append("\">\n")
-          .append("   <TotalTimeSeconds>").append(body.path("movingTimeSec").asInt(0)).append("</TotalTimeSeconds>\n")
-          .append("   <Track>\n");
+          .append("  <Id>").append(TCX_TIME.format(start)).append("</Id>\n");
+
+        List<JsonNode> segments = new java.util.ArrayList<>();
+        body.path("segments").forEach(segments::add);
+        if (segments.isEmpty()) {
+            // No timeline — one lap covering the whole recording.
+            int lastSec = 0;
+            for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
+            writeLap(sb, body, start, 0, Math.max(lastSec, body.path("movingTimeSec").asInt(0)), null);
+        } else {
+            for (JsonNode seg : segments) {
+                writeLap(sb, body, start,
+                        seg.path("startSec").asInt(0), seg.path("endSec").asInt(0),
+                        seg.path("label").asText(null));
+            }
+        }
+
+        sb.append(" </Activity></Activities>\n")
+          .append(" <Author xsi:type=\"Application_t\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
+          .append("<Name>").append(name).append("</Name>")
+          .append("<Build><Version><VersionMajor>1</VersionMajor><VersionMinor>0</VersionMinor></Version></Build>")
+          .append("<LangID>en</LangID><PartNumber>SGEN-WM</PartNumber></Author>\n")
+          .append("</TrainingCenterDatabase>\n");
+        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    /** One TCX lap covering samples with sec in [startSec, endSec). */
+    private void writeLap(StringBuilder sb, JsonNode body, Instant start,
+                          int startSec, int endSec, String label) {
+        sb.append("  <Lap StartTime=\"").append(TCX_TIME.format(start.plusSeconds(startSec))).append("\">\n")
+          .append("   <TotalTimeSeconds>").append(endSec - startSec).append("</TotalTimeSeconds>\n")
+          .append("   <TriggerMethod>Manual</TriggerMethod>\n");
+        if (label != null && !label.isBlank()) {
+            sb.append("   <Notes>").append(escape(label)).append("</Notes>\n");
+        }
+        sb.append("   <Track>\n");
 
         for (JsonNode s : body.path("samples")) {
             int sec = s.path("sec").asInt();
+            if (sec < startSec || sec >= endSec) continue;
             double power = s.path("power").asDouble(0);
             double cad = s.path("cadence").asDouble(0);
             int hr = s.path("hr").asInt(0);
@@ -123,14 +175,7 @@ public class WorkoutSessionService {
         }
 
         sb.append("   </Track>\n")
-          .append("  </Lap>\n")
-          .append(" </Activity></Activities>\n")
-          .append(" <Author xsi:type=\"Application_t\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">")
-          .append("<Name>").append(name).append("</Name>")
-          .append("<Build><Version><VersionMajor>1</VersionMajor><VersionMinor>0</VersionMinor></Version></Build>")
-          .append("<LangID>en</LangID><PartNumber>SGEN-WM</PartNumber></Author>\n")
-          .append("</TrainingCenterDatabase>\n");
-        return sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+          .append("  </Lap>\n");
     }
 
     private static String escape(String s) {

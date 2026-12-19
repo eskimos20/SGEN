@@ -126,11 +126,12 @@ const WorkoutMode = () => {
   }, [session]);
 
   // ── Save + upload ──────────────────────────────────────────────
-  const saveSession = useCallback(async () => {
+  const saveSession = useCallback(async (meta = {}) => {
     if (!recorderRef.current) return;
     setSaving(true);
     try {
-      const res = await api.post('/workout/sessions', recorderRef.current.toPayload(workout?.ftp));
+      const res = await api.post('/workout/sessions',
+        recorderRef.current.toPayload(workout?.ftp, meta, workout?.timeline?.segments || []));
       setSavedResult(res.data);
     } catch (e) {
       setSavedResult({ error: e.response?.data?.message || e.message });

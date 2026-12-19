@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Play, Pause, SkipForward, Minus, Plus, Square, Save, X, CheckCircle, ChevronRight } from 'lucide-react';
 import WorkoutGraph from './WorkoutGraph';
 import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
@@ -31,6 +32,12 @@ const RideScreen = ({
   const stopped = sessionState.stopped;
   const finished = sessionState.finished;
   const ended = stopped || finished;
+
+  // Rider-entered fields sent with the save payload.
+  const [actName, setActName] = useState(workout.name || '');
+  const [note, setNote] = useState('');
+  const [rpe, setRpe] = useState(0);
+  const [feel, setFeel] = useState(0);
   const running = session && sessionState.started && !sessionState.paused && !ended;
   const paused = sessionState.paused;
   const autoPaused = sessionState.autoPaused;
@@ -229,7 +236,67 @@ const RideScreen = ({
               <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-green-700 text-sm text-center">
                 Saved{savedResult.uploaded ? ' and uploaded to Intervals.icu' : ''}
               </div>
-            ) : null}
+            ) : (
+              /* Save form — the rider's own notes, not the workout's
+                 description. RPE 1–10 + Feel 1–5 like Intervals. */
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3 text-left">
+                <input
+                  type="text"
+                  value={actName}
+                  onChange={(e) => setActName(e.target.value)}
+                  placeholder="Activity name"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                />
+                <textarea
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  rows={2}
+                  placeholder="How did it feel? Add a description for the activity…"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1.5">RPE (1–10)</div>
+                    <div className="flex gap-1">
+                      {[1,2,3,4,5,6,7,8,9,10].map((v) => (
+                        <button
+                          key={v}
+                          onClick={() => setRpe(v === rpe ? 0 : v)}
+                          className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition ${
+                            rpe === v ? 'bg-primary-600 text-white' : 'bg-white border border-gray-200 text-gray-600 hover:border-primary-300'
+                          }`}
+                        >
+                          {v}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium mb-1.5">Feel</div>
+                    <div className="flex gap-1">
+                      {[
+                        { v: 1, emoji: '😫', label: 'Weak' },
+                        { v: 2, emoji: '😕', label: 'Below' },
+                        { v: 3, emoji: '😐', label: 'Normal' },
+                        { v: 4, emoji: '🙂', label: 'Good' },
+                        { v: 5, emoji: '💪', label: 'Strong' },
+                      ].map((f) => (
+                        <button
+                          key={f.v}
+                          onClick={() => setFeel(f.v === feel ? 0 : f.v)}
+                          title={f.label}
+                          className={`flex-1 py-1.5 rounded-md text-base transition ${
+                            feel === f.v ? 'bg-primary-100 border-2 border-primary-500' : 'bg-white border border-gray-200 hover:border-primary-300'
+                          }`}
+                        >
+                          {f.emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="flex gap-3">
               {stopped && (
                 <button
@@ -240,7 +307,7 @@ const RideScreen = ({
                 </button>
               )}
               <button
-                onClick={onSave}
+                onClick={() => onSave({ name: actName.trim() || workout.name, description: note, rpe: rpe || null, feel: feel || null })}
                 disabled={saving || savedResult}
                 className="flex-1 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl font-semibold flex items-center justify-center gap-2 transition"
               >
