@@ -102,6 +102,9 @@ const WorkoutMode = () => {
         name: w.name || 'Workout',
         description: w.description || '',
       });
+      // Arm immediately — the clock stays parked until actual
+      // pedaling, so no explicit "Start" press is needed.
+      sess.start().catch(() => {});
       setPhase('ride');
     } else {
       // Preview — let the user see the graph before connecting.
