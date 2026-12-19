@@ -13,8 +13,9 @@ import ShareWorkoutModal from '../workout/ShareWorkoutModal';
 import ConfirmDialog from '../modals/ConfirmDialog';
 
 const fmtDur = (s) => {
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-  return h ? `${h}h ${m}m` : `${m}min`;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.round(s % 60);
+  if (h) return `${h}h ${m}m`;
+  return sec ? `${m}:${String(sec).padStart(2, '0')}` : `${m}min`;
 };
 
 /** Mini bar-chart of a workout's steps in zone colors. */

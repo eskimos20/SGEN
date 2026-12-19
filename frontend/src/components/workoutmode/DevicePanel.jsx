@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Bluetooth, Plus, Trash2, Zap, Heart, Gamepad2, Bike, ArrowRight, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
-import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice } from '../../workoutmode/transport/WebBleLink';
+import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice, cachedDeviceByName } from '../../workoutmode/transport/WebBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
 import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
 
@@ -116,10 +116,12 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
    * a one-click name-filtered Connect).
    */
   const reconnectGranted = useCallback(async () => {
-    const granted = new Map((await grantedDevices()).map((d) => [d.id, d]));
+    const granted = await grantedDevices();
     for (const rec of store?.list() || []) {
       if (connectedAddrs.has(rec.address) || connecting === rec.address) continue;
-      const dev = cachedDevice(rec.address) || granted.get(rec.address);
+      const dev = cachedDevice(rec.address)
+        || cachedDeviceByName(rec.name)
+        || granted.find((g) => g.id === rec.address || g.name === rec.name);
       if (dev) await attachBle(dev);
     }
   }, [connectedAddrs, connecting, store, attachBle]);
@@ -146,8 +148,10 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
     setConnecting(rec.address);
     setError(null);
     try {
+      const granted = await grantedDevices();
       const dev = cachedDevice(rec.address)
-        || (await grantedDevices()).find((g) => g.id === rec.address);
+        || cachedDeviceByName(rec.name)
+        || granted.find((g) => g.id === rec.address || g.name === rec.name);
       if (dev) {
         await attachBle(dev);
         return;
@@ -280,9 +284,9 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
           </p>
           {!inlineScan && bleOk && (
             <p className="mt-1 text-xs text-gray-400">
-              Devices can also appear inline here — enable{' '}
+              To list devices inline and reconnect silently after a page reload, enable{' '}
               <code className="bg-gray-100 px-1 rounded">chrome://flags/#enable-experimental-web-platform-features</code>{' '}
-              and reload to skip the browser picker.
+              and restart Chrome. Without it the browser requires one picker click per device after each reload.
             </p>
           )}
         </div>

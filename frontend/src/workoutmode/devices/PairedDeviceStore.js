@@ -49,6 +49,13 @@ export class PairedDeviceStore {
   find(address) { return this.devices.find((d) => d.address === address) || null; }
 
   async remember(record) {
+    // Chrome can mint a new device.id across page loads — if a row
+    // with the same name+role exists under an old id, retire it so
+    // the server roster stays one row per physical device.
+    const stale = this.devices.find((d) =>
+      d.address !== record.address && d.name === record.name && d.role === record.role);
+    if (stale) await this.forget(stale.address);
+
     const existing = this.find(record.address);
     if (existing) {
       Object.assign(existing, record);

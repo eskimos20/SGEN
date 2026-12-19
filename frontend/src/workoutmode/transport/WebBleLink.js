@@ -150,6 +150,10 @@ const deviceCache = new Map(); // device.id -> BluetoothDevice
 
 export const cacheDevice = (device) => { if (device) deviceCache.set(device.id, device); };
 export const cachedDevice = (id) => deviceCache.get(id) || null;
+/** Chrome may mint a fresh device.id between page loads — matching
+ *  by advertised name keeps remembered devices resolvable anyway. */
+export const cachedDeviceByName = (name) =>
+  name ? [...deviceCache.values()].find((d) => d.name === name) || null : null;
 
 /**
  * Previously-granted devices (Chrome 85+, behind the experimental

@@ -123,7 +123,11 @@ export class ErgSession extends EventTarget {
     // Before the first pedal stroke the clock is parked
     // immediately; mid-ride a ~3 s grace absorbs coasting.
     const t0 = this.telemetry.state;
-    const moving = (t0.cadenceRpm ?? 0) > 0 && (t0.powerWatts ?? 0) > 0;
+    // Stale guard: values only count if a device reported them
+    // within the last ~4 s — otherwise power/cadence lingering from
+    // before the ride would drive the clock on their own.
+    const fresh = t0.lastMetricsMs > 0 && (Date.now() - t0.lastMetricsMs) < 4000;
+    const moving = fresh && (t0.cadenceRpm ?? 0) > 0 && (t0.powerWatts ?? 0) > 0;
     this.stillTicks = moving ? 0 : this.stillTicks + 1;
     this.autoPaused = this.elapsedSec === 0 ? !moving : this.stillTicks >= 3;
     if (this.autoPaused) { this.#emitState(); return; }

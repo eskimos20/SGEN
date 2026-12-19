@@ -54,12 +54,15 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
         ))}
       </div>
 
-      {/* Cursor */}
-      <div
-        className="absolute top-0 bottom-0 w-[2px] bg-gray-900 z-10 transition-[left] duration-1000 ease-linear"
-        style={{ left: `calc(${cursorX} * 0.96 + 2%)` }}
-      >
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-gray-900" />
+      {/* Cursor — wrapped in the same inset-x-3 as the bars so 0%
+          lands exactly on the first bar's left edge. */}
+      <div className="absolute inset-x-3 top-0 bottom-0 pointer-events-none z-10">
+        <div
+          className="absolute top-0 bottom-0 w-[2px] bg-gray-900 transition-[left] duration-1000 ease-linear"
+          style={{ left: cursorX }}
+        >
+          <div className="absolute top-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-gray-900" />
+        </div>
       </div>
 
       {/* Time axis */}
