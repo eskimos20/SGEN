@@ -40,6 +40,9 @@ export class DeviceHub extends EventTarget {
 
   /** Attach a connected link — classify, init the driver, subscribe. */
   async attach(link, riderWeightKg) {
+    // Same address already attached — tear the old link down first or
+    // its GATT connection leaks and the peripheral stays "busy".
+    if (this.devices.has(link.address)) await this.detach(link.address);
     const services = link.serviceUuids();
     const role = classifyDevice(link.name, services);
     const entry = { link, role, name: link.name, state: 'READY' };

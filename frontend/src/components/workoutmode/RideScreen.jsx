@@ -95,7 +95,7 @@ const RideScreen = ({
 
       {/* Workout graph */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
-        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} />
+        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} />
 
         {/* Segment progress strip */}
         {seg && (
@@ -208,46 +208,46 @@ const RideScreen = ({
         )}
 
         {ended && (
-          <div className="space-y-4">
-            <div className={`border rounded-xl p-5 text-center ${finished ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200'}`}>
-              <CheckCircle size={36} className={`${finished ? 'text-green-600' : 'text-gray-500'} mx-auto mb-2`} />
-              <div className="font-semibold text-gray-900 text-lg">
+          <div className={`border rounded-xl p-4 space-y-3 ${finished ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200'}`}>
+            <div className="text-center">
+              <div className="font-semibold text-gray-900 flex items-center justify-center gap-2">
+                <CheckCircle size={18} className={finished ? 'text-green-600' : 'text-gray-500'} />
                 {finished ? 'Workout complete' : 'Workout stopped'}
               </div>
-              <div className="text-sm text-gray-500 mt-1">
+              <div className="text-xs text-gray-500 mt-0.5">
                 {fmt(elapsed)} riding time
                 {telemetry.avgPowerWatts ? ` · avg ${telemetry.avgPowerWatts} W` : ''}
                 {telemetry.avgHeartRate ? ` · avg ${telemetry.avgHeartRate} bpm` : ''}
               </div>
             </div>
             {savedResult?.error ? (
-              <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-red-700 text-sm">{savedResult.error}</div>
+              <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 text-red-700 text-sm">{savedResult.error}</div>
             ) : savedResult ? (
-              <div className="bg-green-50 border border-green-200 rounded-lg p-3 text-green-700 text-sm text-center">
+              <div className="bg-green-50 border border-green-200 rounded-lg p-2.5 text-green-700 text-sm text-center">
                 Saved{savedResult.uploaded ? ' and uploaded to Intervals.icu' : ''}
               </div>
             ) : (
               /* Save form — the rider's own notes, not the workout's
                  description. RPE 1–10 + Feel 1–5 like Intervals. */
-              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3 text-left">
+              <div className="space-y-2.5 text-left">
                 <input
                   type="text"
                   value={actName}
                   onChange={(e) => setActName(e.target.value)}
                   placeholder="Activity name"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
                 />
                 <textarea
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   rows={2}
                   placeholder="How did it feel? Add a description for the activity…"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
+                  className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 resize-none"
                 />
-                <div className="space-y-3">
+                <div className="grid sm:grid-cols-[3fr_2fr] gap-3">
                   <div>
-                    <label className="text-xs font-medium text-gray-600 mb-1.5 block">RPE (Rate of Perceived Exertion)</label>
-                    <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
+                    <label className="text-[11px] font-medium text-gray-600 mb-1 block">RPE</label>
+                    <div className="grid grid-cols-5 gap-1">
                       {[
                         { value: 1, bg: 'bg-emerald-500', ring: 'ring-emerald-300', label: 'Very light - Barely any effort' },
                         { value: 2, bg: 'bg-emerald-400', ring: 'ring-emerald-200', label: 'Light - Easy breathing' },
@@ -264,10 +264,10 @@ const RideScreen = ({
                           key={value}
                           type="button"
                           onClick={() => setRpe(value === rpe ? 0 : value)}
-                          className={`py-1.5 rounded-lg text-xs font-bold transition-all touch-manipulation ${
+                          className={`h-7 rounded text-[11px] font-bold transition-all touch-manipulation ${
                             rpe === value
-                              ? `${bg} text-white ring-2 ${ring} scale-110 shadow-sm`
-                              : `${bg} text-white opacity-60 hover:opacity-80`
+                              ? `${bg} text-white ring-2 ${ring} shadow-sm`
+                              : `${bg} text-white opacity-50 hover:opacity-75`
                           }`}
                           title={label}
                         >
@@ -277,8 +277,8 @@ const RideScreen = ({
                     </div>
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-gray-600 mb-1.5 block">How did you feel?</label>
-                    <div className="flex gap-1.5">
+                    <label className="text-[11px] font-medium text-gray-600 mb-1 block">Feel</label>
+                    <div className="flex gap-1">
                       {[
                         { value: 1, emoji: '💪', label: 'Strong', bg: 'bg-purple-500', ring: 'ring-purple-300' },
                         { value: 2, emoji: '😊', label: 'Good', bg: 'bg-green-500', ring: 'ring-green-300' },
@@ -290,15 +290,15 @@ const RideScreen = ({
                           key={value}
                           type="button"
                           onClick={() => setFeel(value === feel ? 0 : value)}
-                          className={`flex-1 py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all touch-manipulation ${
+                          className={`flex-1 py-1 rounded flex flex-col items-center transition-all touch-manipulation ${
                             feel === value
-                              ? `${bg} text-white ring-2 ${ring} scale-[1.03] shadow-sm`
+                              ? `${bg} text-white ring-1 ${ring} shadow-sm`
                               : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                           }`}
                           title={label}
                         >
-                          <span className="text-base">{emoji}</span>
-                          <span className={`text-[10px] font-medium ${feel === value ? 'text-white/90' : 'text-gray-500'}`}>{label}</span>
+                          <span className="text-sm leading-tight">{emoji}</span>
+                          <span className={`text-[9px] font-medium leading-tight ${feel === value ? 'text-white/90' : 'text-gray-500'}`}>{label}</span>
                         </button>
                       ))}
                     </div>
@@ -306,23 +306,23 @@ const RideScreen = ({
                 </div>
               </div>
             )}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
               {stopped && (
                 <button
                   onClick={onResumeRide}
-                  className="flex-1 py-3 bg-green-600 hover:bg-green-500 text-white rounded-xl font-semibold flex items-center justify-center gap-2 transition"
+                  className="px-4 py-2 text-sm font-medium bg-green-600 hover:bg-green-500 text-white rounded-lg inline-flex items-center gap-1.5 transition"
                 >
-                  <Play size={18} /> Resume
+                  <Play size={15} /> Resume
                 </button>
               )}
               <button
                 onClick={() => onSave({ name: actName.trim() || workout.name, description: note, rpe: rpe || null, feel: feel || null })}
                 disabled={saving || savedResult}
-                className="flex-1 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl font-semibold flex items-center justify-center gap-2 transition"
+                className="px-4 py-2 text-sm font-medium bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-lg inline-flex items-center gap-1.5 transition"
               >
-                <Save size={18} /> {saving ? 'Saving…' : 'Save & Upload'}
+                <Save size={15} /> {saving ? 'Saving…' : 'Save & Upload'}
               </button>
-              <button onClick={onExit} className="flex-1 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold transition">
+              <button onClick={onExit} className="px-4 py-2 text-sm font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition">
                 Done
               </button>
             </div>

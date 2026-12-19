@@ -7,29 +7,36 @@ import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
  * (peak-scaled); the cursor sweeps left→right with elapsed time and
  * the active segment glows. Light-theme variant matching SGEN.
  */
-const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
+const WorkoutGraph = ({ timeline, elapsedSec = 0, biasWatts = 0 }) => {
   const segments = timeline?.segments || [];
   const total = timeline?.totalSec || 1;
-  const scale = Math.max(120, ...segments.map((s) => Math.max(s.startPct, s.endPct))) * 1.12;
+  const ftp = timeline?.ftp || 1;
+  const biasPct = (biasWatts / ftp) * 100;
+  const scale = Math.max(120, ...segments.map((s) => Math.max(s.startPct, s.endPct))) * 1.12 + Math.max(0, biasPct);
 
   const cursorX = `${Math.min(100, (elapsedSec / total) * 100)}%`;
 
   const bars = useMemo(() => segments.map((s, i) => {
-    const midPct = (s.startPct + s.endPct) / 2;
+    const done = elapsedSec >= s.endSec;
+    // Bias raises the effective target of everything still to ride —
+    // shift active/future bars so the graph shows what you'll get.
+    const shift = done ? 0 : biasPct;
+    const startPct = s.startPct + shift;
+    const endPct = s.endPct + shift;
+    const midPct = (startPct + endPct) / 2;
     const { color } = zoneColor(midPct);
     const left = (s.startSec / total) * 100;
     const width = Math.max(0.4, (s.duration / total) * 100);
-    const hTop = (Math.max(s.startPct, s.endPct) / scale) * 100;
-    const low = (Math.min(s.startPct, s.endPct) / scale) * 100;
+    const hTop = (Math.max(startPct, endPct) / scale) * 100;
+    const low = (Math.min(startPct, endPct) / scale) * 100;
     const active = elapsedSec >= s.startSec && elapsedSec < s.endSec;
-    const done = elapsedSec >= s.endSec;
     const clip = s.isRamp
-      ? s.endPct > s.startPct
+      ? endPct > startPct
         ? `polygon(0 ${100 - low}%, 100% 0, 100% 100%, 0 100%)`
         : `polygon(0 0, 100% ${100 - low}%, 100% 100%, 0 100%)`
       : 'none';
     return { i, left, width, hTop, color, active, done, clip, s };
-  }), [segments, total, scale, elapsedSec]);
+  }), [segments, total, scale, elapsedSec, biasPct]);
 
   return (
     <div className="relative w-full h-[clamp(7.5rem,22vh,14rem)] bg-gray-50 rounded-xl overflow-hidden border border-gray-200">

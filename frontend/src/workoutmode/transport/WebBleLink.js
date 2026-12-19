@@ -53,7 +53,16 @@ export class WebBleLink extends BleLink {
         : await this.#connectWithRetry();
       // Enumerate services up front — drivers query serviceUuids() to
       // pick their protocol, so discovery must complete first.
-      const svcs = await this.server.getPrimaryServices();
+      let svcs;
+      try {
+        svcs = await this.server.getPrimaryServices();
+      } catch (_) {
+        // Stale server handle (e.g. link died but Chrome never fired
+        // the event) — drop it and do a real connect instead.
+        try { this.device.gatt.disconnect(); } catch (_) { /* already down */ }
+        this.server = await this.#connectWithRetry();
+        svcs = await this.server.getPrimaryServices();
+      }
       for (const s of svcs) this.#services.set(s.uuid.toLowerCase(), s);
       this.state = 'READY';
       this.emitState(this.state);
@@ -153,6 +162,11 @@ export class WebBleLink extends BleLink {
   }
 
   async teardown() {
+    // Disconnect FIRST — gatt.disconnect() cancels pending ops and
+    // frees the peripheral immediately. Awaiting stopNotifications
+    // before this can hang forever on a lost link, leaving the GATT
+    // connection (and the trainer's single slot) stuck open.
+    await this.disconnect();
     for (const s of this.#subs) {
       try {
         s.char.removeEventListener('characteristicvaluechanged', s.handler);
@@ -160,7 +174,6 @@ export class WebBleLink extends BleLink {
       } catch (_) { /* link already down */ }
     }
     this.#subs = [];
-    await this.disconnect();
   }
 }
 
