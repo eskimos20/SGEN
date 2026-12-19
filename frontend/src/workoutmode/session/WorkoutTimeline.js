@@ -1,3 +1,5 @@
+import { getZoneForPower, DEFAULT_POWER_ZONES } from '../../utils/zoneUtils';
+
 /**
  * Workout timeline — expands a workout_doc's (possibly nested) step
  * tree into a flat, time-indexed list of segments, each with a
@@ -7,16 +9,12 @@
  *   { startSec, endSec, startWatts, endWatts, isRamp, label, cadence? }
  */
 
-/** Zone color mapping (Intervals-style) — pure function for both the
- *  graph and UI badges. */
+/** Zone color mapping — same palette and boundaries as the
+ *  Calendar/search WorkoutChart (DEFAULT_POWER_ZONES in zoneUtils), so
+ *  a workout is colored identically everywhere it renders. */
 export function zoneColor(ftpPercent) {
-  if (ftpPercent < 55) return { zone: 'Z1', color: '#9ca3af' };      // Recovery — gray
-  if (ftpPercent < 76) return { zone: 'Z2', color: '#3b82f6' };      // Endurance — blue
-  if (ftpPercent < 88) return { zone: 'Z3', color: '#22c55e' };      // Tempo — green
-  if (ftpPercent < 95) return { zone: 'Z4', color: '#eab308' };      // SweetSpot — yellow
-  if (ftpPercent < 106) return { zone: 'Z5', color: '#f97316' };     // Threshold — orange
-  if (ftpPercent < 121) return { zone: 'Z6', color: '#ef4444' };     // VO2 — red
-  return { zone: 'Z7', color: '#991b1b' };                           // Anaerobic — dark red
+  const z = getZoneForPower(ftpPercent, DEFAULT_POWER_ZONES);
+  return { zone: z.name, color: z.color };
 }
 
 /** Normalize a step's power spec into {startPct, endPct} of FTP. */

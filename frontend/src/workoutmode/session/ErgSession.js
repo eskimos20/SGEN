@@ -27,7 +27,6 @@ export class ErgSession extends EventTarget {
     this.elapsedSec = 0;
     this.paused = false;
     this.autoPaused = false;
-    this.stillTicks = 0;
     this.finished = false;
     this.biasWatts = 0;      // Click/Play or UI ± trim, additive watts
     this.biasPct = 0;        // percent-of-target trim alternative
@@ -114,7 +113,6 @@ export class ErgSession extends EventTarget {
     if (!this.stopped || this.finished) return;
     this.stopped = false;
     this.paused = false;
-    this.stillTicks = 0;
     this.autoPaused = false;
     this.lastWrittenTarget = null;
     try { await this.trainer.sendControl({ opcode: 0x07, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
@@ -130,18 +128,10 @@ export class ErgSession extends EventTarget {
     if (this.finished) return;
 
     // The timeline only advances while the rider is actually
-    // pedaling: cadence AND power must both be live (stale power
-    // readings on a spinning-down trainer can't start the clock).
-    // Before the first pedal stroke the clock is parked
-    // immediately; mid-ride a ~3 s grace absorbs coasting.
-    const t0 = this.telemetry.state;
-    // Stale guard: values only count if a device reported them
-    // within the last ~4 s — otherwise power/cadence lingering from
-    // before the ride would drive the clock on their own.
-    const fresh = t0.lastMetricsMs > 0 && (Date.now() - t0.lastMetricsMs) < 4000;
-    const moving = fresh && (t0.cadenceRpm ?? 0) > 0 && (t0.powerWatts ?? 0) > 0;
-    this.stillTicks = moving ? 0 : this.stillTicks + 1;
-    this.autoPaused = this.elapsedSec === 0 ? !moving : this.stillTicks >= 3;
+    // pedaling. The clock freezes the instant power reads zero —
+    // no grace period — and the same check also runs at emit rate
+    // (4 Hz) so the pause lands within ~250 ms of the zero reading.
+    this.autoPaused = !this.#isMoving();
     if (this.autoPaused) { this.#emitState(); return; }
 
     this.elapsedSec += 1;
@@ -205,7 +195,22 @@ export class ErgSession extends EventTarget {
     return this.elapsedSec + Math.min(1, (Date.now() - this.lastTickMs) / 1000);
   }
 
+  /** Live pedaling check: cadence AND power must both be reported
+   *  within the last ~4 s — otherwise power/cadence lingering from
+   *  before the ride (or a dead link) would drive the clock on their
+   *  own. Shared by the 1 Hz tick and the 4 Hz emit. */
+  #isMoving() {
+    const t0 = this.telemetry.state;
+    const fresh = t0.lastMetricsMs > 0 && (Date.now() - t0.lastMetricsMs) < 4000;
+    return fresh && (t0.cadenceRpm ?? 0) > 0 && (t0.powerWatts ?? 0) > 0;
+  }
+
   #emitState(hit = this.timeline.segmentAt(this.elapsedSec)) {
+    // Re-check pedaling at emit rate so power reaching zero freezes
+    // the clock within ~250 ms instead of waiting for the 1 Hz tick.
+    if (this.timer != null && !this.paused) {
+      this.autoPaused = !this.#isMoving();
+    }
     const elapsedFloat = this.#elapsedFloat();
     this.dispatchEvent(new CustomEvent('state', {
       detail: {
