@@ -399,7 +399,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
             <WorkoutCard
               key={e.id || i}
               workout={asWorkout(e, indoorFtp)}
-              expandedWorkoutId={null}
+              expandedWorkoutId={`event-${e.id}`}
               onHover={() => {}}
               onLeave={() => {}}
               onView={() => onStart(e)}
@@ -416,20 +416,13 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
         </div>
       )}
 
-      <div className="flex items-center gap-3">
-        <button
-          onClick={() => todaysWorkouts.length > 0 && onStart(todaysWorkouts[0])}
-          disabled={todaysWorkouts.length === 0}
-          className="px-3 sm:px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-semibold disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm"
-        >
-          Start Workout
-        </button>
-        {todaysWorkouts.length === 0 && (
+      {todaysWorkouts.length === 0 && (
+        <div className="text-center">
           <span className="text-sm font-medium text-red-600">
             No scheduled workout today — you need a scheduled workout to start a ride
           </span>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 };
