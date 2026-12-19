@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
+import { getCalendarDisplayRange } from '../utils/calendarUtils';
 import api from '../api/axios';
 import { getWorkoutRuntime } from '../workoutmode/WorkoutRuntime';
 import { WorkoutTimeline } from '../workoutmode/session/WorkoutTimeline';
@@ -137,12 +138,16 @@ const WorkoutMode = () => {
       const res = await api.post('/workout/sessions',
         recorderRef.current.toPayload(workout?.ftp, meta, workout?.timeline?.segments || []));
       setSavedResult(res.data);
+      // The upload lands in the mirror immediately — refresh the
+      // calendar context so the ride shows up without a page reload.
+      const { oldest, newest } = getCalendarDisplayRange(new Date());
+      fetchCalendarData?.(oldest, newest);
     } catch (e) {
       setSavedResult({ error: e.response?.data?.message || e.message });
     } finally {
       setSaving(false);
     }
-  }, [workout, telemetry]);
+  }, [workout, telemetry, fetchCalendarData]);
 
   const backToDevices = useCallback(() => {
     disposeSession();
