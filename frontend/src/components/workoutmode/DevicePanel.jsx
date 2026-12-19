@@ -109,21 +109,27 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
   }, [stopScan, attachBle]);
 
   /**
-   * Reattach previously granted BLE devices that are still connected
-   * at OS level — this is what brings them back after a route change.
+   * Auto-reconnect every remembered device the browser still grants —
+   * this is what brings the roster back after a route change.
    */
   const reconnectGranted = useCallback(async () => {
     const granted = await grantedDevices();
     for (const dev of granted) {
-      if (connectedAddrs.has(dev.id)) continue;
+      if (connectedAddrs.has(dev.id) || connecting === dev.id) continue;
       const remembered = store?.find(dev.id);
       if (!remembered) continue;
-      if (dev.gatt?.connected) await attachBle(dev);
+      await attachBle(dev);
     }
-  }, [connectedAddrs, store, attachBle]);
+  }, [connectedAddrs, connecting, store, attachBle]);
 
-  // On mount, restore any still-connected remembered devices.
-  useEffect(() => { reconnectGranted(); }, []); // eslint-disable-line
+  // On mount, try to bring remembered devices back automatically.
+  useEffect(() => {
+    (async () => {
+      await store?.sync();
+      setPaired(store?.list() || []);
+      await reconnectGranted();
+    })();
+  }, []); // eslint-disable-line
 
   const detach = useCallback(async (address) => {
     await hub.detach(address);
@@ -213,32 +219,34 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
           ))}
         </div>
 
-        {inlineScan ? (
-          <button
-            onClick={scanning ? stopScan : startScan}
-            disabled={!bleOk}
-            className={`mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-medium transition ${
-              scanning
-                ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                : 'bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white'
-            }`}
-          >
-            {scanning ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
-            {scanning ? 'Stop scan' : 'Scan for devices'}
-          </button>
-        ) : (
-          <button
-            onClick={scanBle}
-            disabled={scanning || !bleOk}
-            className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl font-medium transition"
-          >
-            {scanning ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
-            {scanning ? 'Pick a device…' : 'Scan for devices'}
-          </button>
-        )}
-        <p className="mt-2 text-xs text-gray-400 text-center">
-          Trainer, Zwift Click/Play, heart-rate strap — add each one with a scan
-        </p>
+        <div className="mt-4 text-center">
+          {inlineScan ? (
+            <button
+              onClick={scanning ? stopScan : startScan}
+              disabled={!bleOk}
+              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg font-medium transition ${
+                scanning
+                  ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                  : 'bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white'
+              }`}
+            >
+              {scanning ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+              {scanning ? 'Stop scan' : 'Scan for devices'}
+            </button>
+          ) : (
+            <button
+              onClick={scanBle}
+              disabled={scanning || !bleOk}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-lg font-medium transition"
+            >
+              {scanning ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+              {scanning ? 'Pick a device…' : 'Scan for devices'}
+            </button>
+          )}
+          <p className="mt-2 text-xs text-gray-400">
+            Trainer, Zwift Click/Play, heart-rate strap — add each one with a scan
+          </p>
+        </div>
       </div>
 
       {/* Inline scan results */}
@@ -316,12 +324,14 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>
       )}
 
-      <button
-        onClick={onContinue}
-        className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-xl font-semibold transition shadow-sm"
-      >
-        Continue to workouts <ArrowRight size={18} />
-      </button>
+      <div className="text-center">
+        <button
+          onClick={onContinue}
+          className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-lg font-semibold transition shadow-sm"
+        >
+          Continue to workouts <ArrowRight size={18} />
+        </button>
+      </div>
     </div>
   );
 };

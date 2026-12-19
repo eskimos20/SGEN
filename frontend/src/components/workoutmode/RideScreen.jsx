@@ -8,12 +8,13 @@ const fmt = (s) => {
            : `${m}:${sec.toString().padStart(2, '0')}`;
 };
 
-const Tile = ({ label, value, unit, accent }) => (
+const Tile = ({ label, value, unit, accent, sub }) => (
   <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-center sm:shadow-sm">
     <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">{label}</div>
     <div className={`text-2xl sm:text-3xl font-bold tabular-nums ${accent || 'text-gray-900'}`}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
+    {sub && <div className="text-[11px] text-gray-400 tabular-nums mt-0.5">{sub}</div>}
   </div>
 );
 
@@ -24,12 +25,15 @@ const Tile = ({ label, value, unit, accent }) => (
  */
 const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
-  onStart, onEnd, onPause, onResume, onSkip, onBias,
+  onStart, onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
   onSave, onExit, saving, savedResult,
 }) => {
-  const running = session && !sessionState.paused && !sessionState.finished && sessionState.elapsedSec > 0;
-  const paused = sessionState.paused;
+  const stopped = sessionState.stopped;
   const finished = sessionState.finished;
+  const ended = stopped || finished;
+  const running = session && sessionState.started && !sessionState.paused && !ended;
+  const paused = sessionState.paused;
+  const autoPaused = sessionState.autoPaused;
 
   const segments = workout.timeline.segments;
   const seg = sessionState.segment;
@@ -43,7 +47,6 @@ const RideScreen = ({
   const powerZone = pct != null ? zoneColor(pct) : null;
 
   const elapsed = sessionState.elapsedSec || 0;
-  const remaining = (sessionState.totalSec || workout.timeline.totalSec) - elapsed;
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -139,12 +142,25 @@ const RideScreen = ({
         </div>
       </div>
 
+      {/* Auto-pause banner */}
+      {autoPaused && !ended && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-center text-sm font-medium text-blue-700">
+          {elapsed === 0 ? 'Start pedaling to begin the workout' : 'Paused — pedal to continue'}
+        </div>
+      )}
+
       {/* Telemetry tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600" />
+        <Tile label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
         <Tile label="Cadence" value={telemetry.cadenceRpm} unit="rpm" />
-        <Tile label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
-        <Tile label="Remaining" value={fmt(Math.max(0, remaining))} unit="" />
+        <Tile
+          label="Heart Rate"
+          value={telemetry.heartRate}
+          unit="bpm"
+          accent="text-red-600"
+          sub={telemetry.avgHeartRate ? `avg ${telemetry.avgHeartRate}` : null}
+        />
       </div>
 
       {/* Controls */}
@@ -155,7 +171,7 @@ const RideScreen = ({
           </div>
         )}
 
-        {!session || (!running && !paused && !finished) ? (
+        {!session || (!running && !paused && !ended) ? (
           <button
             onClick={onStart}
             disabled={!session || !trainerConnected}
@@ -199,13 +215,17 @@ const RideScreen = ({
           </div>
         )}
 
-        {finished && (
+        {ended && (
           <div className="space-y-4">
-            <div className="bg-green-50 border border-green-200 rounded-xl p-5 text-center">
-              <CheckCircle size={36} className="text-green-600 mx-auto mb-2" />
-              <div className="font-semibold text-gray-900 text-lg">Workout complete</div>
+            <div className={`border rounded-xl p-5 text-center ${finished ? 'bg-green-50 border-green-200' : 'bg-gray-50 border-gray-200'}`}>
+              <CheckCircle size={36} className={`${finished ? 'text-green-600' : 'text-gray-500'} mx-auto mb-2`} />
+              <div className="font-semibold text-gray-900 text-lg">
+                {finished ? 'Workout complete' : 'Workout stopped'}
+              </div>
               <div className="text-sm text-gray-500 mt-1">
                 {fmt(elapsed)} riding time
+                {telemetry.avgPowerWatts ? ` · avg ${telemetry.avgPowerWatts} W` : ''}
+                {telemetry.avgHeartRate ? ` · avg ${telemetry.avgHeartRate} bpm` : ''}
               </div>
             </div>
             {savedResult?.error ? (
@@ -216,6 +236,14 @@ const RideScreen = ({
               </div>
             ) : null}
             <div className="flex gap-3">
+              {stopped && (
+                <button
+                  onClick={onResumeRide}
+                  className="flex-1 py-3 bg-green-600 hover:bg-green-500 text-white rounded-xl font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Play size={18} /> Resume
+                </button>
+              )}
               <button
                 onClick={onSave}
                 disabled={saving || savedResult}

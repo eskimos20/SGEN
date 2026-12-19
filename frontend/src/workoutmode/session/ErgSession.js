@@ -26,6 +26,8 @@ export class ErgSession extends EventTarget {
 
     this.elapsedSec = 0;
     this.paused = false;
+    this.autoPaused = false;
+    this.stillTicks = 0;
     this.finished = false;
     this.biasWatts = 0;      // Click/Play or UI ± trim, additive watts
     this.biasPct = 0;        // percent-of-target trim alternative
@@ -34,14 +36,18 @@ export class ErgSession extends EventTarget {
     this.lastWriteMs = 0;
     this.timer = null;
     this.startedAt = null;
+    this.started = false;
+    this.stopped = false;   // user ended early — resumable + savable
   }
 
-  /** Begin the workout — claims control if not already held. */
+  /** Begin the workout — claims control if not already held. The
+   *  clock stays at 0:00 until the rider actually starts pedaling. */
   async start() {
     this.startedAt = Date.now();
+    this.started = true;
     try { await this.trainer.sendControl({ opcode: 0x07, params: new Uint8Array(0) }); } catch (_) { /* start/resume best effort */ }
-    this.#tick();
     this.timer = setInterval(() => this.#tick(), 1000);
+    this.#emitState();
   }
 
   pause() {
@@ -75,11 +81,26 @@ export class ErgSession extends EventTarget {
     this.#emitState();
   }
 
+  /** User ends the ride — clock stops, trainer releases, but the
+   *  session stays resumable and the recording stays savable. */
   async stop() {
     clearInterval(this.timer);
     this.timer = null;
-    this.finished = true;
+    this.stopped = true;
     try { await this.trainer.sendControl({ opcode: 0x08, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
+    this.#emitState();
+  }
+
+  /** Pick a stopped session back up where the clock left it. */
+  async continueRide() {
+    if (!this.stopped || this.finished) return;
+    this.stopped = false;
+    this.paused = false;
+    this.stillTicks = 0;
+    this.autoPaused = false;
+    this.lastWrittenTarget = null;
+    try { await this.trainer.sendControl({ opcode: 0x07, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
+    this.timer = setInterval(() => this.#tick(), 1000);
     this.#emitState();
   }
 
@@ -87,9 +108,23 @@ export class ErgSession extends EventTarget {
     if (this.paused) { this.#emitState(); return; }
     if (this.finished) return;
 
+    // Auto-pause: the timeline only advances while the rider is
+    // actually pedaling. Three still ticks (~3 s) park the clock.
+    const t0 = this.telemetry.state;
+    const moving = (t0.cadenceRpm ?? 0) > 0 || (t0.powerWatts ?? 0) > 5;
+    this.stillTicks = moving ? 0 : this.stillTicks + 1;
+    this.autoPaused = this.stillTicks >= 3;
+    if (this.autoPaused) { this.#emitState(); return; }
+
     this.elapsedSec += 1;
     if (this.elapsedSec >= this.timeline.totalSec) {
-      await this.stop();
+      // Natural completion — not resumable, unlike a user stop.
+      clearInterval(this.timer);
+      this.timer = null;
+      this.finished = true;
+      this.stopped = false;
+      try { await this.trainer.sendControl({ opcode: 0x08, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
+      this.#emitState();
       return;
     }
 
@@ -140,6 +175,9 @@ export class ErgSession extends EventTarget {
         targetWatts: this.lastWrittenTarget,
         biasWatts: this.biasWatts,
         paused: this.paused,
+        autoPaused: this.autoPaused,
+        started: this.started,
+        stopped: this.stopped,
         finished: this.finished,
       },
     }));

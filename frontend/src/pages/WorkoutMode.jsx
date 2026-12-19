@@ -45,6 +45,10 @@ const WorkoutMode = () => {
   // Sync remembered devices once the store exists.
   useEffect(() => { store?.sync(); }, [store]);
 
+  // Leaving the page (route change) drops every device link —
+  // devices auto-reconnect when the user comes back.
+  useEffect(() => () => { hub.detachAll(); }, [hub]);
+
   // Rider weight for vendor protocols — from user profile if present.
   const riderWeightKg = useCallback(() => user?.weightKg || user?.weight || 75, [user]);
 
@@ -100,6 +104,12 @@ const WorkoutMode = () => {
     await session.stop();
     recorderRef.current?.finalize(telemetry.samples);
   }, [session, telemetry]);
+
+  const resumeRide = useCallback(async () => {
+    if (!session) return;
+    setSavedResult(null);
+    await session.continueRide();
+  }, [session]);
 
   // ── Save + upload ──────────────────────────────────────────────
   const saveSession = useCallback(async () => {
@@ -187,6 +197,7 @@ const WorkoutMode = () => {
           onEnd={endRide}
           onPause={() => session?.pause()}
           onResume={() => session?.resume()}
+          onResumeRide={resumeRide}
           onSkip={() => session?.skipSegment()}
           onBias={(d) => session?.adjustBias(d)}
           onSave={saveSession}

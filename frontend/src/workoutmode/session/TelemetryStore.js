@@ -17,9 +17,18 @@ export class TelemetryStore extends EventTarget {
       /** ErgSession-set fields, kept separate from device reports. */
       targetWatts: null,
       ergBiasWatts: 0,
+      /** Whole-ride running averages, refreshed per sample. */
+      avgPowerWatts: null,
+      avgHeartRate: null,
     };
     this.samples = []; // 1 Hz ride recording — {t, power, cadence, hr, speed}
+    this.#powerSum = 0;
+    this.#powerN = 0;
+    this.#hrSum = 0;
+    this.#hrN = 0;
   }
+
+  #powerSum; #powerN; #hrSum; #hrN;
 
   /** Merge partial metrics from any device. */
   update(patch) {
@@ -27,17 +36,34 @@ export class TelemetryStore extends EventTarget {
     this.dispatchEvent(new CustomEvent('telemetry', { detail: this.state }));
   }
 
-  /** Append a 1 Hz ride sample (called by ErgSession). */
+  /** Append a 1 Hz ride sample (called by ErgSession). Running
+   *  averages are folded into the state so the ride screen can show
+   *  live whole-ride figures without re-walking the array. */
   recordSample(sample) {
     this.samples.push(sample);
+    if ((sample.power ?? 0) > 0) {
+      this.#powerSum += sample.power;
+      this.#powerN += 1;
+      this.state.avgPowerWatts = Math.round(this.#powerSum / this.#powerN);
+    }
+    if ((sample.hr ?? 0) > 0) {
+      this.#hrSum += sample.hr;
+      this.#hrN += 1;
+      this.state.avgHeartRate = Math.round(this.#hrSum / this.#hrN);
+    }
   }
 
   reset() {
     this.state = {
       powerWatts: null, cadenceRpm: null, speedKmh: null, heartRate: null,
       distanceMeters: null, resistance: null, targetWatts: null, ergBiasWatts: 0,
+      avgPowerWatts: null, avgHeartRate: null,
     };
     this.samples = [];
+    this.#powerSum = 0;
+    this.#powerN = 0;
+    this.#hrSum = 0;
+    this.#hrN = 0;
     this.dispatchEvent(new CustomEvent('telemetry', { detail: this.state }));
   }
 }
