@@ -96,7 +96,7 @@ public class WorkoutSessionService {
                 // this is what makes Intervals render the per-interval
                 // bar chart. Clip segments to what was actually ridden.
                 try {
-                    writeIntervals(username, activityId, body);
+                    writeIntervals(userId, username, activityId, body);
                 } catch (Exception e) {
                     log.warn("Interval write for {} failed: {}", activityId, e.getMessage());
                 }
@@ -122,7 +122,7 @@ public class WorkoutSessionService {
      * are sent: Intervals normalizes every explicit interval to WORK
      * and auto-fills uncovered ranges with RECOVERY rows.
      */
-    private void writeIntervals(String username, String activityId, JsonNode body) {
+    private void writeIntervals(Long userId, String username, String activityId, JsonNode body) {
         int lastSec = 0;
         for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
         if (lastSec <= 0 || !body.path("segments").isArray()) return;
@@ -143,6 +143,51 @@ public class WorkoutSessionService {
         }
         if (!intervals.isEmpty()) {
             activityOpsService.updateActivityIntervals(username, activityId, intervals, null);
+            return;
+        }
+        // All-easy ride — nothing to write upstream (Intervals shows
+        // its own single recovery row anyway), but mirror the timeline
+        // locally so the SGEN calendar renders the segment breakdown.
+        mirrorEasyRide(userId, activityId, body, lastSec);
+    }
+
+    /** Build RECOVERY interval rows (one per ridden segment, with avg
+     *  stats folded in from the samples) into the local mirror. */
+    private void mirrorEasyRide(Long userId, String activityId, JsonNode body, int lastSec) {
+        if (!garminClientFactory.isConnected(userId)) return;
+        try {
+            var ints = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            for (JsonNode seg : body.path("segments")) {
+                int sIdx = Math.max(0, seg.path("startSec").asInt(0));
+                int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec + 1);
+                if (eIdx <= sIdx) continue;
+                int n = 0, hrN = 0;
+                double wSum = 0, wMax = 0, hrSum = 0;
+                for (JsonNode s : body.path("samples")) {
+                    int sec = s.path("sec").asInt();
+                    if (sec < sIdx || sec >= eIdx) continue;
+                    double w = s.path("power").asDouble(0);
+                    if (w > 0) { wSum += w; wMax = Math.max(wMax, w); n++; }
+                    int hr = s.path("hr").asInt(0);
+                    if (hr > 0) { hrSum += hr; hrN++; }
+                }
+                var o = ints.addObject();
+                o.put("start_index", sIdx);
+                o.put("end_index", eIdx);
+                o.put("type", "RECOVERY");
+                String label = seg.path("label").asText("");
+                if (!label.isBlank()) o.put("label", label);
+                o.put("moving_time", eIdx - sIdx);
+                o.put("elapsed_time", eIdx - sIdx);
+                if (n > 0) {
+                    o.put("average_watts", Math.round(wSum / n));
+                    o.put("max_watts", Math.round(wMax));
+                }
+                if (hrN > 0) o.put("average_heartrate", Math.round(hrSum / hrN));
+            }
+            if (ints.size() > 0) mirrorService.saveStreams(userId, activityId, null, ints);
+        } catch (Exception e) {
+            log.debug("Mirror easy-ride intervals for {} failed: {}", activityId, e.getMessage());
         }
     }
 
