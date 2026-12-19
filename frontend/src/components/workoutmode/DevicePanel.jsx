@@ -1,7 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Bluetooth, Plus, Trash2, Zap, Heart, Gamepad2, Bike, ArrowRight, Loader2, Radio } from 'lucide-react';
-import { WebBleLink, webBleSupported, requestDevice, grantedDevices } from '../../workoutmode/transport/WebBleLink';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Bluetooth, Plus, Trash2, Zap, Heart, Gamepad2, Bike, ArrowRight, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
+import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan } from '../../workoutmode/transport/WebBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
+import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
 
 const ROLE_META = {
   trainer: { icon: Bike, label: 'Trainer', color: 'text-orange-600', bg: 'bg-orange-100' },
@@ -21,8 +22,11 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
   const [scanning, setScanning] = useState(false);
   const [connecting, setConnecting] = useState(null);
   const [error, setError] = useState(null);
+  const [found, setFound] = useState([]);           // inline scan hits
+  const scanRef = useRef(null);
 
   const bleOk = webBleSupported();
+  const inlineScan = leScanSupported();
 
   useEffect(() => {
     const onDevices = (e) => setDevices(e.detail);
@@ -35,12 +39,12 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
 
   const connectedAddrs = new Set(devices.map((d) => d.address));
 
-  const attachBle = useCallback(async (device) => {
+  const attachBle = useCallback(async (device, manufacturerByte = null) => {
     setConnecting(device.id);
     setError(null);
     let link;
     try {
-      link = new WebBleLink(device);
+      link = new WebBleLink(device, manufacturerByte);
       await link.connect();
       await hub.attach(link, riderWeightKg);
       await store?.remember({
@@ -56,6 +60,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
     }
   }, [hub, store, riderWeightKg]);
 
+  /** Native picker fallback — used where requestLEScan is unavailable. */
   const scanBle = useCallback(async () => {
     setScanning(true);
     setError(null);
@@ -68,6 +73,40 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
       setScanning(false);
     }
   }, [attachBle]);
+
+  /** Inline scan — devices stream into the list, no browser picker. */
+  const startScan = useCallback(async () => {
+    setError(null);
+    setFound([]);
+    setScanning(true);
+    try {
+      scanRef.current = await startInlineScan(OPTIONAL_SERVICES, (hit) => {
+        setFound((prev) => {
+          const next = prev.filter((p) => p.device.id !== hit.device.id);
+          next.push(hit);
+          return next.sort((a, b) => (b.rssi ?? -999) - (a.rssi ?? -999));
+        });
+      });
+    } catch (e) {
+      setScanning(false);
+      setError(e.message || 'Scan failed');
+    }
+  }, []);
+
+  const stopScan = useCallback(() => {
+    scanRef.current?.stop();
+    scanRef.current = null;
+    setScanning(false);
+  }, []);
+
+  // Always leave the radio quiet when the panel unmounts.
+  useEffect(() => () => scanRef.current?.stop(), []);
+
+  const connectFound = useCallback(async (hit) => {
+    stopScan();
+    await attachBle(hit.device, hit.manufacturerByte);
+    setFound((prev) => prev.filter((p) => p.device.id !== hit.device.id));
+  }, [stopScan, attachBle]);
 
   /**
    * Reattach previously granted BLE devices that are still connected
@@ -174,18 +213,87 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
           ))}
         </div>
 
-        <button
-          onClick={scanBle}
-          disabled={scanning || !bleOk}
-          className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl font-medium transition"
-        >
-          {scanning ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
-          {scanning ? 'Pick a device…' : 'Scan for devices'}
-        </button>
+        {inlineScan ? (
+          <button
+            onClick={scanning ? stopScan : startScan}
+            disabled={!bleOk}
+            className={`mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-medium transition ${
+              scanning
+                ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                : 'bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white'
+            }`}
+          >
+            {scanning ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
+            {scanning ? 'Stop scan' : 'Scan for devices'}
+          </button>
+        ) : (
+          <button
+            onClick={scanBle}
+            disabled={scanning || !bleOk}
+            className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-xl font-medium transition"
+          >
+            {scanning ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}
+            {scanning ? 'Pick a device…' : 'Scan for devices'}
+          </button>
+        )}
         <p className="mt-2 text-xs text-gray-400 text-center">
           Trainer, Zwift Click/Play, heart-rate strap — add each one with a scan
         </p>
       </div>
+
+      {/* Inline scan results */}
+      {(scanning || found.length > 0) && (
+        <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-semibold text-gray-900">Nearby devices</h2>
+            {scanning && (
+              <span className="flex items-center gap-1.5 text-xs font-medium text-primary-600">
+                <Loader2 size={13} className="animate-spin" /> Scanning…
+              </span>
+            )}
+          </div>
+          <div className="space-y-2">
+            {found.length === 0 ? (
+              <div className="text-center py-6 text-gray-500 text-sm">
+                Listening for advertisements — wake your trainer or press a controller button
+              </div>
+            ) : found.map((hit) => {
+              const name = hit.device.name || 'Unknown';
+              const role = classifyDevice(name, hit.device.uuids || []);
+              const meta = ROLE_META[role] || ROLE_META.unknown;
+              const Icon = meta.icon;
+              const RssiIcon = (hit.rssi ?? -90) > -60 ? SignalHigh : (hit.rssi ?? -90) > -75 ? SignalMedium : SignalLow;
+              const busy = connecting === hit.device.id;
+              return (
+                <div
+                  key={hit.device.id}
+                  className="flex items-center gap-4 p-4 rounded-xl border border-gray-200 hover:border-primary-300 transition"
+                >
+                  <div className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${meta.bg}`}>
+                    <Icon size={22} className={meta.color} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium text-gray-900 truncate">{name}</div>
+                    <div className="text-xs text-gray-500 flex items-center gap-1.5">
+                      {meta.label} · <RssiIcon size={13} /> {hit.rssi ?? '—'} dBm
+                    </div>
+                  </div>
+                  {busy ? (
+                    <Loader2 size={18} className="animate-spin text-primary-500" />
+                  ) : (
+                    <button
+                      onClick={() => connectFound(hit)}
+                      className="px-3 py-1.5 text-sm font-medium text-white bg-primary-600 hover:bg-primary-700 rounded-lg transition"
+                    >
+                      Connect
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Remembered devices */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">

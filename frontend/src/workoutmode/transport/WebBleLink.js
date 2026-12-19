@@ -13,10 +13,15 @@
 import { BleLink } from './BleLink.js';
 
 export class WebBleLink extends BleLink {
-  /** @param {BluetoothDevice} device */
-  constructor(device) {
+  /**
+   * @param {BluetoothDevice} device
+   * @param {number|null} manufacturerByte first byte of adv mfg data
+   *   (from an inline LE scan) — Click v1 side detection uses it.
+   */
+  constructor(device, manufacturerByte = null) {
     super();
     this.device = device;
+    this.manufacturerByte = manufacturerByte;
     this.server = null;
     this.state = 'DISCONNECTED';
     this.#services = new Map(); // uuid -> BluetoothRemoteGATTService
@@ -153,4 +158,40 @@ export async function requestDevice(optionalServices) {
     acceptAllDevices: true,
     optionalServices,
   });
+}
+
+/** Chrome supports inline scanning without the native picker. */
+export const leScanSupported = () =>
+  webBleSupported() && typeof navigator.bluetooth.requestLEScan === 'function';
+
+/**
+ * Inline scan — delivers advertisement events instead of opening the
+ * browser's device picker. `onDevice` fires per discovered
+ * BluetoothDevice with {device, rssi, manufacturerData}; call
+ * `scan.stop()` to end. Requires the experimental Web Bluetooth flag
+ * on Chrome.
+ */
+export async function startInlineScan(optionalServices, onDevice) {
+  const handler = (ev) => {
+    const manufacturerData = ev.manufacturerData?.size
+      ? ev.manufacturerData.get([...ev.manufacturerData.keys()][0])
+      : null;
+    onDevice({
+      device: ev.device,
+      rssi: ev.rssi,
+      manufacturerByte: manufacturerData ? new Uint8Array(manufacturerData.buffer)[0] : null,
+    });
+  };
+  navigator.bluetooth.addEventListener('advertisementreceived', handler);
+  const scan = await navigator.bluetooth.requestLEScan({
+    acceptAllAdvertisements: true,
+    keepRepeatedDevices: false,
+    optionalServices,
+  });
+  return {
+    stop() {
+      navigator.bluetooth.removeEventListener('advertisementreceived', handler);
+      try { scan.stop(); } catch (_) { /* already stopped */ }
+    },
+  };
 }
