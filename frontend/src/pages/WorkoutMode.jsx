@@ -34,6 +34,7 @@ const WorkoutMode = () => {
   const { telemetry, hub, store } = useMemo(
     () => getWorkoutRuntime(user?.username, api), [user?.username]);
 
+
   const recorderRef = useRef(null);
   const sessionRef = useRef(null);   // mirror of `session` for cleanup paths
   sessionRef.current = session;
@@ -242,7 +243,6 @@ const WorkoutMode = () => {
           onExit={backToDevices}
           saving={saving}
           savedResult={savedResult}
-          samples={telemetry.samples}
         />
       )}
     </div>

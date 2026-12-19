@@ -27,7 +27,7 @@ const Tile = ({ label, value, unit, accent, sub }) => (
 const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
   onStart, onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
-  onSave, onExit, saving, savedResult, samples,
+  onSave, onExit, saving, savedResult,
 }) => {
   const stopped = sessionState.stopped;
   const finished = sessionState.finished;
@@ -95,7 +95,7 @@ const RideScreen = ({
 
       {/* Workout graph */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
-        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} samples={samples || []} ftp={workout.ftp} />
+        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} />
 
         {/* Segment progress strip */}
         {seg && (
