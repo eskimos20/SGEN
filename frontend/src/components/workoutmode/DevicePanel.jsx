@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Bluetooth, Trash2, Zap, Heart, Gamepad2, Bike, Calendar, Clock, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
+import { Bluetooth, Trash2, Zap, Heart, Gamepad2, Bike, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
 import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice, cachedDeviceByName } from '../../workoutmode/transport/WebBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
 import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
 import { flattenSteps, calculateWorkoutMetrics } from '../../utils/workoutUtils';
-import WorkoutPreview, { fmtDur } from './WorkoutPreview';
+import WorkoutCard from '../search/WorkoutCard';
 
 const ROLE_META = {
   trainer: { icon: Bike, label: 'Trainer', color: 'text-orange-600', bg: 'bg-orange-100' },
@@ -14,11 +14,81 @@ const ROLE_META = {
   unknown: { icon: Radio, label: 'Device', color: 'text-gray-600', bg: 'bg-gray-100' },
 };
 
+
+
+/** Shape a calendar event into the workout object the shared
+ *  WorkoutCard renders — name, tss, duration and description come
+ *  from the event payload or are derived from its steps. */
+const asWorkout = (e, ftp) => {
+  const steps = e.workout_doc?.steps || [];
+  const durMin = Math.round(flattenSteps(steps).reduce((a, s) => a + (s.duration || 0), 0) / 60);
+  const metrics = calculateWorkoutMetrics(e.workout_doc, ftp);
+  return {
+    ...e,
+    name: e.name || 'Workout',
+    source: 'scheduled',
+    tss: e.tss ?? e.workout_doc?.tss ?? metrics?.tss,
+    duration: e.workout_doc?.duration ?? e.duration ?? durMin,
+    description: e.description || e.workout_doc?.description || '',
+    workout_doc: e.workout_doc,
+    sportType: 'bike',
+    filename: `event-${e.id}`,
+  };
+};
+
+/** One device row. Defined at module level — a component created
+ *  inside the panel's render remounts on every telemetry tick and
+ *  its buttons visibly flicker under the cursor. */
+const DeviceRow = ({ d, connected, showConnect, busy, onConnect, onForget }) => {
+  const meta = ROLE_META[d.role] || ROLE_META.unknown;
+  const Icon = meta.icon;
+  return (
+    <div className={`flex items-center gap-4 p-4 rounded-xl border transition ${
+      connected ? 'bg-green-50 border-green-200' : 'bg-white border-gray-200 hover:border-gray-300'
+    }`}>
+      <div className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${connected ? meta.bg : 'bg-gray-100'}`}>
+        <Icon size={22} className={connected ? meta.color : 'text-gray-400'} />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className={`font-medium truncate ${connected ? 'text-gray-900' : 'text-gray-600'}`}>{d.name}</div>
+        <div className="text-xs text-gray-500">
+          {meta.label}{d.side && d.side !== 'NONE' ? ` · ${d.side === 'LEFT' ? 'Left' : 'Right'}` : ''}
+        </div>
+      </div>
+      {busy && <Loader2 size={18} className="animate-spin text-primary-500" />}
+      {connected ? (
+        <>
+          <span className="flex items-center gap-1.5 text-xs font-medium text-green-700 bg-green-100 px-2.5 py-1 rounded-full">
+            <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Connected
+          </span>
+          <button onClick={() => onForget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect & forget">
+            <Trash2 size={16} />
+          </button>
+        </>
+      ) : showConnect && (
+        <>
+          {!busy && (
+            <button
+              onClick={() => onConnect(d)}
+              className="px-3 py-1.5 text-sm font-medium text-primary-600 hover:bg-primary-50 rounded-lg transition"
+            >
+              Connect
+            </button>
+          )}
+          <button onClick={() => onForget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Forget">
+            <Trash2 size={16} />
+          </button>
+        </>
+      )}
+    </div>
+  );
+};
+
 /**
  * DevicePanel — GearLink-style device list over Web Bluetooth:
  * scan + connect, connected roster, remembered devices.
  */
-const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart }) => {
+const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, athleteProfile, indoorFtp = 200 }) => {
   const [devices, setDevices] = useState([]);
   const [paired, setPaired] = useState(store?.list() || []);
   const [scanning, setScanning] = useState(false);
@@ -199,51 +269,6 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart }
   const rememberedOnly = paired.filter((d) => !devices.some((x) => x.address === d.address));
   const roster = [...devices, ...rememberedOnly];
 
-  const DeviceRow = ({ d, connected, showConnect }) => {
-    const meta = ROLE_META[d.role] || ROLE_META.unknown;
-    const Icon = meta.icon;
-    const busy = connecting === d.address;
-    return (
-      <div className={`flex items-center gap-4 p-4 rounded-xl border transition ${
-        connected ? 'bg-green-50 border-green-200' : 'bg-white border-gray-200 hover:border-gray-300'
-      }`}>
-        <div className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${connected ? meta.bg : 'bg-gray-100'}`}>
-          <Icon size={22} className={connected ? meta.color : 'text-gray-400'} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className={`font-medium truncate ${connected ? 'text-gray-900' : 'text-gray-600'}`}>{d.name}</div>
-          <div className="text-xs text-gray-500">
-            {meta.label}{d.side && d.side !== 'NONE' ? ` · ${d.side === 'LEFT' ? 'Left' : 'Right'}` : ''}
-          </div>
-        </div>
-        {busy && <Loader2 size={18} className="animate-spin text-primary-500" />}
-        {connected ? (
-          <>
-            <span className="flex items-center gap-1.5 text-xs font-medium text-green-700 bg-green-100 px-2.5 py-1 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Connected
-            </span>
-            <button onClick={() => forget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect & forget">
-              <Trash2 size={16} />
-            </button>
-          </>
-        ) : showConnect && (
-          <>
-            {!busy && (
-              <button
-                onClick={() => connectRemembered(d)}
-                className="px-3 py-1.5 text-sm font-medium text-primary-600 hover:bg-primary-50 rounded-lg transition"
-              >
-                Connect
-              </button>
-            )}
-            <button onClick={() => forget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Forget">
-              <Trash2 size={16} />
-            </button>
-          </>
-        )}
-      </div>
-    );
-  };
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -299,6 +324,9 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart }
               d={d}
               connected={d.state === 'READY'}
               showConnect={d.state !== 'READY'}
+              busy={connecting === d.address}
+              onConnect={connectRemembered}
+              onForget={forget}
             />
           ))}
         </div>
@@ -362,37 +390,29 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart }
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>
       )}
 
-      {/* Today's scheduled workout — the session Start Workout
-          launches straight into. No scheduled workout, no ride. */}
+      {/* Today's scheduled workout — the exact same card the Search
+          Workouts grid renders, centered, and its bottom action is
+          Start Workout instead of Schedule. */}
       {todaysWorkouts.length > 0 && (
-        <div className="bg-gradient-to-r from-primary-50 to-blue-50 rounded-xl border border-primary-200 p-3 sm:p-4 space-y-3">
-          {todaysWorkouts.map((e, i) => {
-            const steps = e.workout_doc?.steps || [];
-            const flat = flattenSteps(steps);
-            const dur = flat.reduce((a, s) => a + (s.duration || 0), 0);
-            const metrics = calculateWorkoutMetrics(e.workout_doc, e.indoorFtp || e.ftp || 200);
-            return (
-              <button
-                key={e.id || i}
-                onClick={() => onStart(e)}
-                className="w-full text-left bg-white border border-primary-200 hover:border-primary-400 hover:shadow-md rounded-xl p-4 transition group"
-              >
-                <div className="flex items-center justify-between gap-3 mb-3">
-                  <div className="flex items-baseline gap-2 min-w-0">
-                    <span className="shrink-0 text-xs font-semibold text-primary-700 uppercase tracking-wide flex items-center gap-1.5">
-                      <Calendar size={13} /> Today's scheduled workout
-                    </span>
-                    <span className="font-semibold text-gray-900 group-hover:text-primary-700 transition truncate">{e.name || 'Workout'}</span>
-                  </div>
-                  <div className="shrink-0 text-xs text-gray-500 flex items-center gap-3">
-                    <span className="flex items-center gap-1"><Clock size={12} />{fmtDur(dur)}</span>
-                    {metrics?.tss != null && <span className="flex items-center gap-1"><Zap size={12} />{metrics.tss} TSS</span>}
-                  </div>
-                </div>
-                <WorkoutPreview steps={steps} />
-              </button>
-            );
-          })}
+        <div className="max-w-md mx-auto space-y-3">
+          {todaysWorkouts.map((e, i) => (
+            <WorkoutCard
+              key={e.id || i}
+              workout={asWorkout(e, indoorFtp)}
+              expandedWorkoutId={null}
+              onHover={() => {}}
+              onLeave={() => {}}
+              onView={() => onStart(e)}
+              athleteProfile={athleteProfile}
+              getFtpForWorkout={() => indoorFtp}
+              useIndoorFtp={true}
+              getSportType={() => 'bike'}
+              getSportTypeDisplayName={() => 'Cycling'}
+              canShare={false}
+              actionLabel="Start Workout"
+              onAction={() => onStart(e)}
+            />
+          ))}
         </div>
       )}
 

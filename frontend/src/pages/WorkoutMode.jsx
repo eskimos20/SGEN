@@ -234,6 +234,8 @@ const WorkoutMode = () => {
           riderWeightKg={riderWeightKg}
           todaysWorkouts={todaysWorkouts}
           onStart={startScheduled}
+          athleteProfile={athleteProfile}
+          indoorFtp={indoorFtp}
         />
       )}
       {phase === 'ride' && workout && (

@@ -16,6 +16,9 @@ const WorkoutCard = ({
   onCopy,
   onEdit,
   canShare,
+  actionLabel,
+  actionIcon,
+  onAction,
   athleteProfile,
   getFtpForWorkout,
   useIndoorFtp = false,
@@ -51,14 +54,14 @@ const WorkoutCard = ({
               <h3 className="font-semibold text-gray-900">{workout.name}</h3>
             </div>
             <p className="text-xs text-gray-500">
-              {workout.source === 'custom' ? 'Custom' : 'Library'} 
+              {workout.source === 'custom' ? 'Custom' : workout.source === 'scheduled' ? 'Scheduled' : 'Library'} 
               {' '}
               <span className="text-gray-400">TSS {workout.tss}</span>
               {' '}
               <span className="text-gray-400">{workout.duration}min</span>
             </p>
           </div>
-          {workout.source === 'custom' && (
+          {workout.source === 'custom' && onEdit && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -70,6 +73,7 @@ const WorkoutCard = ({
               <Pencil className="h-4 w-4" />
             </button>
           )}
+          {onCopy && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -80,7 +84,8 @@ const WorkoutCard = ({
           >
             <Copy className="h-4 w-4" />
           </button>
-          {workout.source === 'custom' && (
+          )}
+          {workout.source === 'custom' && onDelete && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -134,12 +139,12 @@ const WorkoutCard = ({
       <button
         onClick={(e) => {
           e.stopPropagation();
-          onSchedule(workout);
+          (onAction || onSchedule)?.(workout);
         }}
         className="mt-3 w-full px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium flex items-center justify-center gap-2"
       >
-        <Calendar className="w-4 h-4" />
-        Schedule
+        {actionIcon || <Calendar className="w-4 h-4" />}
+        {actionLabel || 'Schedule'}
       </button>
     </div>
   );
