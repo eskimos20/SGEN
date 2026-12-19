@@ -333,6 +333,11 @@ public class IntervalsMirrorService {
                 sanitizePayloadPii(intervals);
                 row.setIntervalsJson(objectMapper.writeValueAsString(intervals));
             }
+            // New rows created for an intervals-only write still need valid
+            // streams_json (NOT NULL column) — an empty stream set is fine.
+            if (row.getStreamsJson() == null) {
+                row.setStreamsJson("[]");
+            }
             streamsRepository.save(row);
             if (streams != null && !streams.isEmpty()) {
                 eventPublisher.publishEvent(new StreamsPersistedEvent(userId, activityId));

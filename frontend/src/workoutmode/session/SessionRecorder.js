@@ -90,12 +90,19 @@ export class SessionRecorder {
       workKj: this.workKj,
       tss: this.tss(ftp),
       ftp,
-      segments: segments.map((s) => ({
-        startSec: s.startSec,
-        endSec: s.endSec,
-        label: s.label || '',
-        type: ((s.startPct + s.endPct) / 2) >= 76 ? 'WORK' : 'RECOVERY',
-      })),
+      segments: segments.map((s) => {
+        const avgPct = Math.round((s.startPct + s.endPct) / 2);
+        const durSec = s.endSec - s.startSec;
+        // ZWO steps rarely carry text — label intervals so the Intervals
+        // interval table reads "15s @ 100%" instead of a bare type name.
+        const label = s.label || `${durSec >= 60 ? `${Math.round(durSec / 60)}min` : `${durSec}s`} @ ${avgPct}%`;
+        return {
+          startSec: s.startSec,
+          endSec: s.endSec,
+          label,
+          type: avgPct >= 76 ? 'WORK' : 'RECOVERY',
+        };
+      }),
       samples: this.samples,
     };
   }
