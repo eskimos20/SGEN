@@ -514,7 +514,14 @@ public class IntervalsAthleteService {
             return cachedActivityTypes;
         }
         try {
-            WebClient specClient = WebClient.builder().baseUrl(intervalsBaseUrl).build();
+            // The OpenAPI spec is ~1 MB — well over WebClient's 256 kB
+            // default in-memory buffer.
+            WebClient specClient = WebClient.builder()
+                    .baseUrl(intervalsBaseUrl)
+                    .exchangeStrategies(org.springframework.web.reactive.function.client.ExchangeStrategies.builder()
+                            .codecs(c -> c.defaultCodecs().maxInMemorySize(8 * 1024 * 1024))
+                            .build())
+                    .build();
             String specJson = intervalsApi.getString(specClient, "/api/v1/docs");
             JsonNode spec = objectMapper.readTree(specJson);
             JsonNode categoryEnum = spec.path("components").path("schemas")
