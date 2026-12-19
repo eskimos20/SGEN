@@ -37,7 +37,10 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
     return () => hub.removeEventListener('devices', onDevices);
   }, [hub]);
 
-  const connectedAddrs = new Set(devices.map((d) => d.address));
+  // A dropped link lingers in the roster as DISCONNECTED — it must
+  // not count as "connected", or the remembered Connect button and
+  // auto-reconnect would both skip it forever.
+  const connectedAddrs = new Set(devices.filter((d) => d.state !== 'DISCONNECTED').map((d) => d.address));
 
   /** Chrome's "no longer in range" almost always means the device is
    *  busy — BLE devices accept only one central connection. */

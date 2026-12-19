@@ -40,15 +40,23 @@ export class DeviceHub extends EventTarget {
 
   /** Attach a connected link — classify, init the driver, subscribe. */
   async attach(link, riderWeightKg) {
-    // Same address already attached — tear the old link down first or
-    // its GATT connection leaks and the peripheral stays "busy".
-    if (this.devices.has(link.address)) await this.detach(link.address);
+    // Same address already attached — the stale entry goes, but do
+    // NOT disconnect its link: Chrome shares one GATT connection per
+    // peripheral, and the new link (already connected in attachBle)
+    // uses that very connection — disconnecting would kill it.
+    if (this.devices.has(link.address)) {
+      const old = this.devices.get(link.address);
+      try { old.link.removeEventListener?.('ble', old.bleHandler); } catch (_) { /* noop */ }
+      try { await old.link.release?.(); } catch (_) { /* listeners only */ }
+      this.#forgetEntry(link.address, old);
+    }
     const services = link.serviceUuids();
     const role = classifyDevice(link.name, services);
     const entry = { link, role, name: link.name, state: 'READY' };
     this.devices.set(link.address, entry);
 
-    link.addEventListener('ble', (e) => this.#onEvent(link.address, e.detail));
+    entry.bleHandler = (e) => this.#onEvent(link.address, e.detail);
+    link.addEventListener('ble', entry.bleHandler);
 
     if (role === 'trainer') {
       const trainer = createTrainer(link, riderWeightKg);
@@ -81,11 +89,16 @@ export class DeviceHub extends EventTarget {
   async detach(address) {
     const entry = this.devices.get(address);
     if (!entry) return;
+    try { entry.link.removeEventListener?.('ble', entry.bleHandler); } catch (_) { /* noop */ }
+    try { await entry.link.teardown?.() ?? entry.link.disconnect(); } catch (_) { /* already down */ }
+    this.#forgetEntry(address, entry);
+    this.#emitDevices();
+  }
+
+  #forgetEntry(address, entry) {
     if (entry.side && entry.side !== 'NONE') this.takenSides.delete(entry.side);
     if (entry.trainer === this.trainer) this.trainer = null;
-    try { await entry.link.teardown?.() ?? entry.link.disconnect(); } catch (_) { /* already down */ }
     this.devices.delete(address);
-    this.#emitDevices();
   }
 
   async detachAll() {

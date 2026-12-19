@@ -161,12 +161,10 @@ export class WebBleLink extends BleLink {
     }
   }
 
-  async teardown() {
-    // Disconnect FIRST — gatt.disconnect() cancels pending ops and
-    // frees the peripheral immediately. Awaiting stopNotifications
-    // before this can hang forever on a lost link, leaving the GATT
-    // connection (and the trainer's single slot) stuck open.
-    await this.disconnect();
+  /** Strip notification listeners WITHOUT dropping the GATT link —
+   *  used when a fresh link for the same device takes over (the
+   *  connection is shared, so disconnecting would kill the new link). */
+  async release() {
     for (const s of this.#subs) {
       try {
         s.char.removeEventListener('characteristicvaluechanged', s.handler);
@@ -174,6 +172,15 @@ export class WebBleLink extends BleLink {
       } catch (_) { /* link already down */ }
     }
     this.#subs = [];
+  }
+
+  async teardown() {
+    // Disconnect FIRST — gatt.disconnect() cancels pending ops and
+    // frees the peripheral immediately. Awaiting stopNotifications
+    // before this can hang forever on a lost link, leaving the GATT
+    // connection (and the trainer's single slot) stuck open.
+    await this.disconnect();
+    await this.release();
   }
 }
 
