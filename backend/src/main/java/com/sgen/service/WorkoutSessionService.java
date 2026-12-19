@@ -68,6 +68,9 @@ public class WorkoutSessionService {
      * Workout Mode never maintains a parallel local activity store.
      */
     public JsonNode uploadSession(Long userId, String username, JsonNode body) {
+        if (!body.path("samples").isArray() || body.path("samples").isEmpty()) {
+            throw new IllegalArgumentException("No ride data recorded — nothing to upload");
+        }
         byte[] tcx = buildTcx(body);
         String name = body.path("name").asText("SGEN Workout");
         String description = body.path("description").asText("");
@@ -167,12 +170,21 @@ public class WorkoutSessionService {
             // No timeline — one lap covering the whole recording.
             int lastSec = 0;
             for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
-            writeLap(sb, body, start, 0, Math.max(lastSec, body.path("movingTimeSec").asInt(0)), null);
+            writeLap(sb, body, start, 0, Math.max(lastSec + 1, body.path("movingTimeSec").asInt(0)), null);
         } else {
+            boolean wroteAny = false;
             for (JsonNode seg : segments) {
-                writeLap(sb, body, start,
+                wroteAny |= writeLap(sb, body, start,
                         seg.path("startSec").asInt(0), seg.path("endSec").asInt(0),
                         seg.path("label").asText(null));
+            }
+            // Every segment lap skipped (e.g. samples fall outside the
+            // timeline) — Intervals rejects a TCX with zero laps, so
+            // fall back to one lap covering the recording.
+            if (!wroteAny) {
+                int lastSec = 0;
+                for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
+                writeLap(sb, body, start, 0, lastSec + 1, null);
             }
         }
 
@@ -186,16 +198,16 @@ public class WorkoutSessionService {
     }
 
     /** One TCX lap covering samples with sec in [startSec, endSec).
-     *  Laps without samples are skipped entirely — empty laps confuse
-     *  some parsers. */
-    private void writeLap(StringBuilder sb, JsonNode body, Instant start,
+     *  Returns false when no samples fall in range — empty laps confuse
+     *  some parsers and an all-empty document 422s upstream. */
+    private boolean writeLap(StringBuilder sb, JsonNode body, Instant start,
                           int startSec, int endSec, String label) {
         boolean hasSamples = false;
         for (JsonNode s : body.path("samples")) {
             int sec = s.path("sec").asInt();
             if (sec >= startSec && sec < endSec) { hasSamples = true; break; }
         }
-        if (!hasSamples) return;
+        if (!hasSamples) return false;
 
         sb.append("  <Lap StartTime=\"").append(TCX_TIME.format(start.plusSeconds(startSec))).append("\">\n")
           .append("   <TotalTimeSeconds>").append(endSec - startSec).append("</TotalTimeSeconds>\n")
@@ -226,6 +238,7 @@ public class WorkoutSessionService {
 
         sb.append("   </Track>\n")
           .append("  </Lap>\n");
+        return true;
     }
 
     private static String escape(String s) {
