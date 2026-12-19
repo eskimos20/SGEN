@@ -56,6 +56,18 @@ const WorkoutMode = () => {
   // Sync remembered devices once the store exists.
   useEffect(() => { store?.sync(); }, [store]);
 
+  // Auto-start: the session timer arms itself the first time actual
+  // pedaling shows up in telemetry — no "Start Workout" press, and the
+  // trainer is left untouched until the rider is on the bike.
+  useEffect(() => {
+    if (!session || sessionState.started) return;
+    const fresh = telemetryState.lastMetricsMs > 0
+      && (Date.now() - telemetryState.lastMetricsMs) < 4000;
+    if (fresh && (telemetryState.cadenceRpm ?? 0) > 0 && (telemetryState.powerWatts ?? 0) > 0) {
+      session.start().catch(() => {});
+    }
+  }, [session, sessionState.started, telemetryState]);
+
   // Leaving the page (route change) kills the session timer and drops
   // every device link — devices auto-reconnect when the user returns.
   useEffect(() => () => { disposeSession(); hub.detachAll(); }, [hub, disposeSession]);
@@ -102,9 +114,6 @@ const WorkoutMode = () => {
         name: w.name || 'Workout',
         description: w.description || '',
       });
-      // Arm immediately — the clock stays parked until actual
-      // pedaling, so no explicit "Start" press is needed.
-      sess.start().catch(() => {});
       setPhase('ride');
     } else {
       // Preview — let the user see the graph before connecting.
