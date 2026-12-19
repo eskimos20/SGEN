@@ -279,14 +279,11 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
               {scanning ? 'Pick a device…' : 'Scan for devices'}
             </button>
           )}
-          <p className="mt-2 text-xs text-gray-400">
-            Trainer, Zwift Click/Play, heart-rate strap — add each one with a scan
-          </p>
           {!inlineScan && bleOk && (
-            <p className="mt-1 text-xs text-gray-400">
-              To list devices inline and reconnect silently after a page reload, enable{' '}
+            <p className="mt-2 text-[11px] text-gray-400">
+              Enable{' '}
               <code className="bg-gray-100 px-1 rounded">chrome://flags/#enable-experimental-web-platform-features</code>{' '}
-              and restart Chrome. Without it the browser requires one picker click per device after each reload.
+              for inline scanning and silent reconnect
             </p>
           )}
         </div>
