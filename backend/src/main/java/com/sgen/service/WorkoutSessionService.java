@@ -164,19 +164,33 @@ public class WorkoutSessionService {
           .append(" <Activities><Activity Sport=\"Biking\">\n")
           .append("  <Id>").append(TCX_TIME.format(start)).append("</Id>\n");
 
+        // Cumulative distance per sample — Intervals needs an actual
+        // distance stream; tp:Speed alone leaves Distance blank.
+        var distances = new java.util.ArrayList<Double>();
+        {
+            double cum = 0;
+            int prev = -1;
+            for (JsonNode s : body.path("samples")) {
+                int sec = s.path("sec").asInt();
+                if (prev >= 0) cum += (s.path("speed").asDouble(0) / 3.6) * Math.max(0, sec - prev);
+                prev = sec;
+                distances.add(cum);
+            }
+        }
+
         List<JsonNode> segments = new java.util.ArrayList<>();
         body.path("segments").forEach(segments::add);
         if (segments.isEmpty()) {
             // No timeline — one lap covering the whole recording.
             int lastSec = 0;
             for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
-            writeLap(sb, body, start, 0, Math.max(lastSec + 1, body.path("movingTimeSec").asInt(0)), null);
+            writeLap(sb, body, start, 0, Math.max(lastSec + 1, body.path("movingTimeSec").asInt(0)), null, distances);
         } else {
             boolean wroteAny = false;
             for (JsonNode seg : segments) {
                 wroteAny |= writeLap(sb, body, start,
                         seg.path("startSec").asInt(0), seg.path("endSec").asInt(0),
-                        seg.path("label").asText(null));
+                        seg.path("label").asText(null), distances);
             }
             // Every segment lap skipped (e.g. samples fall outside the
             // timeline) — Intervals rejects a TCX with zero laps, so
@@ -184,7 +198,7 @@ public class WorkoutSessionService {
             if (!wroteAny) {
                 int lastSec = 0;
                 for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
-                writeLap(sb, body, start, 0, lastSec + 1, null);
+                writeLap(sb, body, start, 0, lastSec + 1, null, distances);
             }
         }
 
@@ -201,7 +215,8 @@ public class WorkoutSessionService {
      *  Returns false when no samples fall in range — empty laps confuse
      *  some parsers and an all-empty document 422s upstream. */
     private boolean writeLap(StringBuilder sb, JsonNode body, Instant start,
-                          int startSec, int endSec, String label) {
+                          int startSec, int endSec, String label,
+                          java.util.List<Double> distances) {
         boolean hasSamples = false;
         for (JsonNode s : body.path("samples")) {
             int sec = s.path("sec").asInt();
@@ -217,7 +232,9 @@ public class WorkoutSessionService {
         }
         sb.append("   <Track>\n");
 
+        int si = 0;
         for (JsonNode s : body.path("samples")) {
+            int sIdx = si++;
             int sec = s.path("sec").asInt();
             if (sec < startSec || sec >= endSec) continue;
             double power = s.path("power").asDouble(0);
@@ -226,7 +243,8 @@ public class WorkoutSessionService {
             double speedKmh = s.path("speed").asDouble(0);
 
             sb.append("    <Trackpoint>\n")
-              .append("     <Time>").append(TCX_TIME.format(start.plusSeconds(sec))).append("</Time>\n");
+              .append("     <Time>").append(TCX_TIME.format(start.plusSeconds(sec))).append("</Time>\n")
+              .append("     <DistanceMeters>").append(String.format(java.util.Locale.ROOT, "%.1f", distances.get(sIdx))).append("</DistanceMeters>\n");
             if (hr > 0) sb.append("     <HeartRateBpm><Value>").append(hr).append("</Value></HeartRateBpm>\n");
             if (cad > 0) sb.append("     <Cadence>").append(Math.round(cad)).append("</Cadence>\n");
             sb.append("     <Extensions><tp:TPX>\n")
