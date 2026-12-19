@@ -138,8 +138,11 @@ export class DeviceHub extends EventTarget {
       }
       case BleIds.CSC_MEASUREMENT: {
         if (!entry.csc) entry.csc = new CscDecoder();
-        const rpm = entry.csc.parseCadence(value);
-        if (rpm != null) this.telemetry.update({ cadenceRpm: rpm });
+        const m = entry.csc.parse(value);
+        const patch = {};
+        if (m.cadenceRpm != null) patch.cadenceRpm = m.cadenceRpm;
+        if (m.speedKmh != null) patch.speedKmh = m.speedKmh;
+        if (Object.keys(patch).length) this.telemetry.update(patch);
         break;
       }
       case BleIds.HR_MEASUREMENT: {
