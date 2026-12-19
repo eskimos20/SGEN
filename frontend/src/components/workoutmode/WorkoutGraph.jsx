@@ -82,9 +82,9 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, samples = [], ftp = 0 }) => {
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
       >
-        {powerAreaPts && <polygon points={powerAreaPts} fill="#fbbf24" opacity="0.20" />}
+        {powerAreaPts && <polygon points={powerAreaPts} fill="#a855f7" opacity="0.20" />}
         {powerLinePts && (
-          <polyline points={powerLinePts} fill="none" stroke="#eab308" strokeWidth="2.5"
+          <polyline points={powerLinePts} fill="none" stroke="#9333ea" strokeWidth="2.5"
             strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
         )}
         {hrPts && (
