@@ -130,6 +130,10 @@ const WorkoutMode = () => {
     if (!recorderRef.current) return;
     setSaving(true);
     try {
+      // finalize() only ran via endRide (manual stop) — on natural
+      // completion the samples were never pulled in, leaving an
+      // empty array and a lap-less TCX that Intervals 422s.
+      recorderRef.current.finalize(telemetry.samples);
       const res = await api.post('/workout/sessions',
         recorderRef.current.toPayload(workout?.ftp, meta, workout?.timeline?.segments || []));
       setSavedResult(res.data);
@@ -138,7 +142,7 @@ const WorkoutMode = () => {
     } finally {
       setSaving(false);
     }
-  }, [workout]);
+  }, [workout, telemetry]);
 
   const backToDevices = useCallback(() => {
     disposeSession();
