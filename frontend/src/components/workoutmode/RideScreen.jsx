@@ -26,7 +26,7 @@ const Tile = ({ label, value, unit, accent, sub, valueStyle }) => (
  */
 const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
-  onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
+  onEnd, onPause, onResume, onSkip, onBias,
   onSave, onExit, saving, savedResult,
 }) => {
   const stopped = sessionState.stopped;
@@ -306,24 +306,19 @@ const RideScreen = ({
                 </div>
               </div>
             )}
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {stopped && (
-                <button
-                  onClick={onResumeRide}
-                  className="px-4 py-1.5 text-sm font-medium bg-green-600 hover:bg-green-500 text-white rounded-lg inline-flex items-center gap-1.5 transition"
-                >
-                  <Play size={14} /> Resume
-                </button>
-              )}
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={onExit}
+                className="px-3 sm:px-4 py-2 border border-gray-300 rounded-lg text-gray-700 bg-white hover:bg-gray-100 transition-colors font-medium text-xs sm:text-sm"
+              >
+                Cancel
+              </button>
               <button
                 onClick={() => onSave({ name: actName.trim() || workout.name, description: note, rpe: rpe || null, feel: feel || null })}
                 disabled={saving || savedResult}
-                className="px-4 py-1.5 text-sm font-medium bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-lg inline-flex items-center gap-1.5 transition"
+                className="px-3 sm:px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-semibold flex items-center gap-1.5 disabled:opacity-50 text-xs sm:text-sm"
               >
                 <Save size={14} /> {saving ? 'Saving…' : 'Save & Upload'}
-              </button>
-              <button onClick={onExit} className="px-4 py-1.5 text-sm font-medium bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg transition">
-                Done
               </button>
             </div>
           </div>
