@@ -112,9 +112,12 @@ public class WorkoutSessionService {
 
     /**
      * Push the workout's segment structure onto the uploaded activity
-     * as icu_intervals. Stream indices are 0-based sample positions:
-     * sample sec s ⇒ index s-1, so a segment [startSec,endSec) maps
-     * to indices [startSec, endSec-1], clipped to the recording.
+     * as icu_intervals. Intervals treats start_index as inclusive and
+     * end_index as EXCLUSIVE — [start,end) maps 1:1 to sample secs
+     * (1 sample/sec), so a segment [startSec,endSec) sends endSec as
+     * end_index, clipped to the recording length. Only WORK segments
+     * are sent: Intervals normalizes every explicit interval to WORK
+     * and auto-fills uncovered ranges with RECOVERY rows.
      */
     private void writeIntervals(String username, String activityId, JsonNode body) {
         int lastSec = 0;
@@ -123,15 +126,14 @@ public class WorkoutSessionService {
 
         List<java.util.Map<String, Object>> intervals = new java.util.ArrayList<>();
         for (JsonNode seg : body.path("segments")) {
+            if ("RECOVERY".equals(seg.path("type").asText(""))) continue;
             int sIdx = Math.max(0, seg.path("startSec").asInt(0));
-            int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec) - 1;
+            int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec + 1);
             if (eIdx <= sIdx) continue;
             java.util.Map<String, Object> iv = new java.util.HashMap<>();
             iv.put("start_index", sIdx);
             iv.put("end_index", eIdx);
-            // Intervals only accepts WORK/RECOVERY — anything else 400s.
-            String type = seg.path("type").asText("WORK");
-            iv.put("type", "RECOVERY".equals(type) ? "RECOVERY" : "WORK");
+            iv.put("type", "WORK");
             String label = seg.path("label").asText("");
             if (!label.isBlank()) iv.put("label", label);
             intervals.add(iv);
