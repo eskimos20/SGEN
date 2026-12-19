@@ -200,6 +200,7 @@ const WorkoutMode = () => {
           onBack={() => setPhase('devices')}
           trainerConnected={!!hub.trainer}
           user={user}
+          onCalendarRefresh={fetchCalendarData}
         />
       )}
       {phase === 'ride' && workout && (

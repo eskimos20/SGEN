@@ -46,7 +46,7 @@ const WorkoutPreview = ({ steps }) => {
  * same search experience as the Search Workouts page: SearchFilters +
  * WorkoutCard grid. Clicking a card selects it for riding.
  */
-const WorkoutPicker = ({ todaysWorkouts, onSelect, onBack, trainerConnected, user }) => {
+const WorkoutPicker = ({ todaysWorkouts, onSelect, onBack, trainerConnected, user, onCalendarRefresh }) => {
   const navigate = useNavigate();
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: '', message: '', onConfirm: null });
   const [deleteDialog, setDeleteDialog] = useState({ isOpen: false, workout: null, filename: '' });
@@ -94,7 +94,7 @@ const WorkoutPicker = ({ todaysWorkouts, onSelect, onBack, trainerConnected, use
     closeScheduleModal,
     scheduleIndoor,
     ftp,
-  } = useWorkoutSchedule(() => {}, getSportType, previewIndoor);
+  } = useWorkoutSchedule(onCalendarRefresh || (() => {}), getSportType, previewIndoor);
 
   const pick = (w) => {
     const steps = w.workout_doc?.steps || w.steps;
