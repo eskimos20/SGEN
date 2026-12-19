@@ -32,7 +32,7 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
   }), [segments, total, scale, elapsedSec]);
 
   return (
-    <div className="relative w-full h-44 sm:h-56 bg-gray-50 rounded-xl overflow-hidden border border-gray-200">
+    <div className="relative w-full h-[clamp(7.5rem,22vh,14rem)] bg-gray-50 rounded-xl overflow-hidden border border-gray-200">
       {/* Bars */}
       <div className="absolute inset-x-3 top-3 bottom-7">
         {bars.map(({ i, left, width, hTop, color, active, done, clip }) => (

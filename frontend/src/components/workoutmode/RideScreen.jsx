@@ -10,9 +10,9 @@ const fmt = (s) => {
 };
 
 const Tile = ({ label, value, unit, accent, sub }) => (
-  <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-center sm:shadow-sm">
+  <div className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-center sm:shadow-sm">
     <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">{label}</div>
-    <div className={`text-2xl sm:text-3xl font-bold tabular-nums ${accent || 'text-gray-900'}`}>
+    <div className={`text-xl sm:text-2xl font-bold tabular-nums ${accent || 'text-gray-900'}`}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
     {sub && <div className="text-[11px] text-gray-400 tabular-nums mt-0.5">{sub}</div>}
@@ -71,11 +71,11 @@ const RideScreen = ({
   const elapsed = sessionState.elapsedSec || 0;
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-3 sm:space-y-4">
       {/* Header */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 px-4 py-3 sm:px-6 sm:py-4 flex items-center justify-between">
+      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 px-4 py-2 sm:px-6 sm:py-3 flex items-center justify-between">
         <div className="min-w-0">
-          <h2 className="text-lg sm:text-xl font-semibold text-gray-900 truncate">{workout.name}</h2>
+          <h2 className="text-base sm:text-lg font-semibold text-gray-900 truncate">{workout.name}</h2>
           <div className="text-xs sm:text-sm text-gray-500">
             FTP {workout.ftp} W · {fmt(workout.timeline.totalSec)} · {segments.length} segments
           </div>
@@ -83,7 +83,7 @@ const RideScreen = ({
         <div className="flex items-center gap-3">
           {session && !finished && (
             <div className="text-right">
-              <div className="text-2xl font-bold tabular-nums text-gray-900">{fmt(elapsed)}</div>
+              <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">{fmt(elapsed)}</div>
               <div className="text-[10px] uppercase tracking-wider text-gray-400">elapsed</div>
             </div>
           )}
@@ -94,13 +94,13 @@ const RideScreen = ({
       </div>
 
       {/* Workout graph */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
+      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
         <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} />
 
         {/* Segment progress strip */}
         {seg && (
-          <div className="mt-4">
-            <div className="flex items-center justify-between mb-2">
+          <div className="mt-3">
+            <div className="flex items-center justify-between mb-1.5">
               <div className="min-w-0">
                 <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium">
                   Segment {segIdx + 1} of {segments.length}
@@ -111,7 +111,7 @@ const RideScreen = ({
                 </div>
               </div>
               <div className="text-right flex-shrink-0">
-                <div className="text-2xl font-bold tabular-nums text-gray-900">{fmt(Math.max(0, Math.ceil((sessionState.segmentRemainingSec ?? 0) - 0.001)))}</div>
+                <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">{fmt(Math.max(0, Math.ceil((sessionState.segmentRemainingSec ?? 0) - 0.001)))}</div>
                 <div className="text-[10px] uppercase tracking-wider text-gray-400">remaining</div>
               </div>
             </div>
@@ -134,17 +134,18 @@ const RideScreen = ({
         )}
       </div>
 
-      {/* Hero power readout */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-4 sm:p-8">
+      {/* Hero power readout — clamps to viewport height so the whole
+          ride screen fits without scrolling on smaller displays. */}
+      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-5">
         <div className="text-center">
           <div className="text-[10px] uppercase tracking-[0.2em] text-gray-400 font-medium mb-1">Power</div>
           <div
-            className="text-7xl sm:text-8xl font-bold tabular-nums leading-none transition-colors duration-300"
+            className="text-[clamp(3.25rem,13vh,6rem)] font-bold tabular-nums leading-none transition-colors duration-300"
             style={{ color: powerZone?.color || '#111827' }}
           >
             {telemetry.powerWatts ?? '—'}
           </div>
-          <div className="mt-2 flex items-center justify-center gap-3 text-sm text-gray-500">
+          <div className="mt-1.5 flex items-center justify-center gap-3 text-sm text-gray-500">
             <span>watts</span>
             {pct != null && <span className="tabular-nums">{pct}% FTP</span>}
             {powerZone && (
@@ -182,7 +183,7 @@ const RideScreen = ({
       </div>
 
       {/* Controls */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
+      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
         {!trainerConnected && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4 text-amber-800 text-sm text-center">
             No trainer connected — preview only. Go back and connect a trainer to ride.
@@ -193,7 +194,7 @@ const RideScreen = ({
           <button
             onClick={onStart}
             disabled={!session || !trainerConnected}
-            className="w-full py-4 bg-green-600 hover:bg-green-500 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-2xl text-xl font-bold flex items-center justify-center gap-3 transition shadow-sm"
+            className="w-full py-3 bg-green-600 hover:bg-green-500 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-2xl text-lg font-bold flex items-center justify-center gap-3 transition shadow-sm"
           >
             <Play size={24} /> Start Workout
           </button>
@@ -206,17 +207,17 @@ const RideScreen = ({
               onPointerUp={stopBias}
               onPointerLeave={stopBias}
               onPointerCancel={stopBias}
-              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
+              className="flex flex-col items-center px-3 py-1.5 sm:px-4 sm:py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
               title="-1 W (hold to repeat)"
             >
               <Minus size={20} /><span className="text-[10px] font-medium mt-0.5">1 W</span>
             </button>
             {running ? (
-              <button onClick={onPause} className="p-4 sm:p-5 bg-amber-500 hover:bg-amber-400 text-white rounded-2xl transition shadow-sm" title="Pause">
+              <button onClick={onPause} className="p-3 sm:p-4 bg-amber-500 hover:bg-amber-400 text-white rounded-2xl transition shadow-sm" title="Pause">
                 <Pause size={28} />
               </button>
             ) : (
-              <button onClick={onResume} className="p-4 sm:p-5 bg-green-600 hover:bg-green-500 text-white rounded-2xl transition shadow-sm" title="Resume">
+              <button onClick={onResume} className="p-3 sm:p-4 bg-green-600 hover:bg-green-500 text-white rounded-2xl transition shadow-sm" title="Resume">
                 <Play size={28} />
               </button>
             )}
@@ -225,15 +226,15 @@ const RideScreen = ({
               onPointerUp={stopBias}
               onPointerLeave={stopBias}
               onPointerCancel={stopBias}
-              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
+              className="flex flex-col items-center px-3 py-1.5 sm:px-4 sm:py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
               title="+1 W (hold to repeat)"
             >
               <Plus size={20} /><span className="text-[10px] font-medium mt-0.5">1 W</span>
             </button>
-            <button onClick={onSkip} className="p-3 sm:p-4 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition" title="Skip segment">
+            <button onClick={onSkip} className="p-2.5 sm:p-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition" title="Skip segment">
               <SkipForward size={22} />
             </button>
-            <button onClick={onEnd} className="p-3 sm:p-4 bg-red-100 hover:bg-red-200 text-red-600 rounded-xl transition" title="End ride">
+            <button onClick={onEnd} className="p-2.5 sm:p-3 bg-red-100 hover:bg-red-200 text-red-600 rounded-xl transition" title="End ride">
               <Square size={22} />
             </button>
           </div>

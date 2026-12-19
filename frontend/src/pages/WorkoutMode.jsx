@@ -179,12 +179,12 @@ const WorkoutMode = () => {
   const stepIndex = steps.findIndex((s) => s.id === phase);
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto space-y-4 sm:space-y-6 p-2 sm:p-4 lg:p-6">
+    <div className="w-full max-w-[1600px] mx-auto space-y-3 sm:space-y-4 p-2 sm:p-4">
       {/* Header + steps */}
       <div className="bg-gradient-to-r from-primary-50 to-blue-50 rounded-xl sm:shadow-sm p-3 sm:p-6 border-b sm:border border-gray-200">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Workout Mode</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Workout Mode</h1>
             <p className="text-sm text-gray-600 mt-0.5">Connect your trainer, pick a workout, ride</p>
           </div>
           <div className="flex items-center gap-1">
