@@ -22,9 +22,8 @@ import { classifyDevice } from './DeviceClassifier.js';
 import { ZwiftControllerDevice } from './ZwiftControllerDevice.js';
 
 export class DeviceHub extends EventTarget {
-  #holdDir;
+  #holdDecoder;
   #holdTimer;
-  #lastShiftMs;
   constructor(telemetry) {
     super();
     this.telemetry = telemetry;
@@ -32,9 +31,8 @@ export class DeviceHub extends EventTarget {
     this.takenSides = new Set();
     this.hasClickV1 = false;
     this.trainer = null;
-    this.#holdDir = Shift.NONE;
+    this.#holdDecoder = null;
     this.#holdTimer = null;
-    this.#lastShiftMs = 0;
     this.ergSession = null;    // set by the page when a workout starts
   }
 
@@ -103,28 +101,31 @@ export class DeviceHub extends EventTarget {
 
   async detachAll() {
     this.#stopHold();
-    this.#holdDir = Shift.NONE;
+    this.#holdDecoder = null;
     for (const address of [...this.devices.keys()]) await this.detach(address);
   }
 
   /** Apply a decoded controller event — shifts trim the ERG target.
-   *  A single press is ±1 W; holding repeats ±1 W every 300 ms until
-   *  the controller reports a release (or its frames stop arriving). */
-  onControllerEvent(ev) {
+   *  A press edge steps ±1 W immediately; while the decoder reports
+   *  the button held (it streams frames) the shift repeats every
+   *  300 ms. The repeat ends on release — or if frames stop for
+   *  800 ms, which also covers links dying mid-hold. */
+  onControllerEvent(ev, decoder) {
     const dir = ev.shift === Shift.UP ? 'UP' : ev.shift === Shift.DOWN ? 'DOWN' : Shift.NONE;
-    if (dir !== this.#holdDir) {
-      this.#holdDir = dir;
-      this.#lastShiftMs = Date.now();
+    if (dir !== Shift.NONE) {
+      this.#applyBias(dir === 'UP' ? 1 : -1);
+      this.#holdDecoder = decoder;
       this.#stopHold();
-      if (dir !== Shift.NONE) {
-        this.#applyBias(dir === 'UP' ? 1 : -1);
-        this.#holdTimer = setInterval(() => {
-          if (Date.now() - this.#lastShiftMs > 800) { this.#stopHold(); this.#holdDir = Shift.NONE; return; }
-          this.#applyBias(this.#holdDir === 'UP' ? 1 : -1);
-        }, 300);
-      }
-    } else {
-      this.#lastShiftMs = Date.now();
+      this.#holdTimer = setInterval(() => {
+        const held = this.#holdDecoder?.held ?? Shift.NONE;
+        const silent = Date.now() - (this.#holdDecoder?.lastFrameMs ?? 0) > 800;
+        if (held === Shift.NONE || silent) {
+          this.#stopHold();
+          this.#holdDecoder = null;
+          return;
+        }
+        this.#applyBias(held === Shift.UP ? 1 : -1);
+      }, 300);
     }
     if (ev.batteryPercent != null) {
       this.dispatchEvent(new CustomEvent('battery', { detail: { percent: ev.batteryPercent } }));
@@ -216,7 +217,7 @@ export class DeviceHub extends EventTarget {
         // (legacy ZAP or fc82 tail scheme).
         if (entry.decoder && char === entry.asyncChar?.toLowerCase()) {
           const ev = entry.decoder.feed(value);
-          this.onControllerEvent(ev);
+          this.onControllerEvent(ev, entry.decoder);
         }
         break;
       }
