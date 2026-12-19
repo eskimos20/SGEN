@@ -140,12 +140,29 @@ export class WebBleLink extends BleLink {
 export const webBleSupported = () => typeof navigator !== 'undefined' && !!navigator.bluetooth;
 
 /**
- * Previously-granted devices (Chrome 85+). Returns [] where the API
- * is missing or no grants exist — never throws.
+ * In-session device cache — every BluetoothDevice the page has ever
+ * held (picker, scan or grant list) is kept here. A cached device's
+ * `gatt.connect()` needs NO user gesture, which is what lets
+ * remembered devices reconnect silently after a route change even on
+ * Chrome builds where `getDevices()` is unsupported or empty.
+ */
+const deviceCache = new Map(); // device.id -> BluetoothDevice
+
+export const cacheDevice = (device) => { if (device) deviceCache.set(device.id, device); };
+export const cachedDevice = (id) => deviceCache.get(id) || null;
+
+/**
+ * Previously-granted devices (Chrome 85+, behind the experimental
+ * flag on many builds). Returns [] where the API is missing or no
+ * grants exist — never throws.
  */
 export async function grantedDevices() {
   if (!webBleSupported() || !navigator.bluetooth.getDevices) return [];
-  try { return await navigator.bluetooth.getDevices(); } catch (_) { return []; }
+  try {
+    const devices = await navigator.bluetooth.getDevices();
+    devices.forEach(cacheDevice);
+    return devices;
+  } catch (_) { return []; }
 }
 
 /**
@@ -157,7 +174,9 @@ export async function requestDevice(optionalServices, filters = null) {
   const opts = { optionalServices };
   if (filters?.length) opts.filters = filters;
   else opts.acceptAllDevices = true;
-  return navigator.bluetooth.requestDevice(opts);
+  const device = await navigator.bluetooth.requestDevice(opts);
+  cacheDevice(device);
+  return device;
 }
 
 /** Chrome supports inline scanning without the native picker. */
@@ -173,6 +192,7 @@ export const leScanSupported = () =>
  */
 export async function startInlineScan(optionalServices, onDevice) {
   const handler = (ev) => {
+    cacheDevice(ev.device);
     const manufacturerData = ev.manufacturerData?.size
       ? ev.manufacturerData.get([...ev.manufacturerData.keys()][0])
       : null;

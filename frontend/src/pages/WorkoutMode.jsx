@@ -34,6 +34,16 @@ const WorkoutMode = () => {
     () => getWorkoutRuntime(user?.username, api), [user?.username]);
 
   const recorderRef = useRef(null);
+  const sessionRef = useRef(null);   // mirror of `session` for cleanup paths
+  sessionRef.current = session;
+
+  /** Kill a live session — the tick timer must never outlive the ride. */
+  const disposeSession = useCallback(() => {
+    sessionRef.current?.dispose();
+    sessionRef.current = null;
+    setSession(null);
+    hub.ergSession = null;
+  }, [hub]);
 
   // Mirror live telemetry into render state.
   useEffect(() => {
@@ -45,9 +55,9 @@ const WorkoutMode = () => {
   // Sync remembered devices once the store exists.
   useEffect(() => { store?.sync(); }, [store]);
 
-  // Leaving the page (route change) drops every device link —
-  // devices auto-reconnect when the user comes back.
-  useEffect(() => () => { hub.detachAll(); }, [hub]);
+  // Leaving the page (route change) kills the session timer and drops
+  // every device link — devices auto-reconnect when the user returns.
+  useEffect(() => () => { disposeSession(); hub.detachAll(); }, [hub, disposeSession]);
 
   // Rider weight for vendor protocols — from user profile if present.
   const riderWeightKg = useCallback(() => user?.weightKg || user?.weight || 75, [user]);
@@ -76,9 +86,13 @@ const WorkoutMode = () => {
     const timeline = new WorkoutTimeline(w.steps, ftp);
     if (!timeline.segments.length) return;
     setWorkout({ ...w, ftp, timeline });
+    setSavedResult(null);
+    setSessionState({});
 
     // Requires a connected trainer — otherwise preview only.
     if (hub.trainer) {
+      disposeSession();                 // never leave an old tick running
+      telemetry.reset();                // no stale power/cadence at t=0
       const sess = new ErgSession(timeline, hub.trainer, telemetry);
       hub.ergSession = sess;
       sess.addEventListener('state', (e) => setSessionState({ ...e.detail }));
@@ -92,7 +106,7 @@ const WorkoutMode = () => {
       // Preview — let the user see the graph before connecting.
       setPhase('ride');
     }
-  }, [hub, telemetry]);
+  }, [hub, telemetry, disposeSession]);
 
   const beginRide = useCallback(async () => {
     if (!session) return;
@@ -126,13 +140,13 @@ const WorkoutMode = () => {
   }, [workout]);
 
   const backToDevices = useCallback(() => {
-    setSession(null);
+    disposeSession();
     setWorkout(null);
     setSavedResult(null);
     setSessionState({});
     telemetry.reset();
     setPhase('devices');
-  }, [telemetry]);
+  }, [telemetry, disposeSession]);
 
   const steps = [
     { id: 'devices', label: 'Devices' },
@@ -184,6 +198,7 @@ const WorkoutMode = () => {
           onSelect={startWorkout}
           onBack={() => setPhase('devices')}
           trainerConnected={!!hub.trainer}
+          user={user}
         />
       )}
       {phase === 'ride' && workout && (

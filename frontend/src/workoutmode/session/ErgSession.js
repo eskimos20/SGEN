@@ -91,6 +91,15 @@ export class ErgSession extends EventTarget {
     this.#emitState();
   }
 
+  /** Tear the session down — clears the tick timer and releases the
+   *  trainer. A disposed session emits nothing and must not be
+   *  reused; call when leaving the ride or replacing the session. */
+  dispose() {
+    clearInterval(this.timer);
+    this.timer = null;
+    this.trainer = null;
+  }
+
   /** Pick a stopped session back up where the clock left it. */
   async continueRide() {
     if (!this.stopped || this.finished) return;
@@ -108,12 +117,15 @@ export class ErgSession extends EventTarget {
     if (this.paused) { this.#emitState(); return; }
     if (this.finished) return;
 
-    // Auto-pause: the timeline only advances while the rider is
-    // actually pedaling. Three still ticks (~3 s) park the clock.
+    // The timeline only advances while the rider is actually
+    // pedaling: cadence AND power must both be live (stale power
+    // readings on a spinning-down trainer can't start the clock).
+    // Before the first pedal stroke the clock is parked
+    // immediately; mid-ride a ~3 s grace absorbs coasting.
     const t0 = this.telemetry.state;
-    const moving = (t0.cadenceRpm ?? 0) > 0 || (t0.powerWatts ?? 0) > 5;
+    const moving = (t0.cadenceRpm ?? 0) > 0 && (t0.powerWatts ?? 0) > 0;
     this.stillTicks = moving ? 0 : this.stillTicks + 1;
-    this.autoPaused = this.stillTicks >= 3;
+    this.autoPaused = this.elapsedSec === 0 ? !moving : this.stillTicks >= 3;
     if (this.autoPaused) { this.#emitState(); return; }
 
     this.elapsedSec += 1;

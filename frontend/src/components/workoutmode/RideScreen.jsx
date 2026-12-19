@@ -150,17 +150,12 @@ const RideScreen = ({
       )}
 
       {/* Telemetry tiles */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
         <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600" />
         <Tile label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
-        <Tile label="Cadence" value={telemetry.cadenceRpm} unit="rpm" />
-        <Tile
-          label="Heart Rate"
-          value={telemetry.heartRate}
-          unit="bpm"
-          accent="text-red-600"
-          sub={telemetry.avgHeartRate ? `avg ${telemetry.avgHeartRate}` : null}
-        />
+        <Tile label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
+        <Tile label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
+        <Tile label="Avg HR" value={telemetry.avgHeartRate} unit="bpm" />
       </div>
 
       {/* Controls */}

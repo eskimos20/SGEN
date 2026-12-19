@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Bluetooth, Plus, Trash2, Zap, Heart, Gamepad2, Bike, ArrowRight, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
-import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan } from '../../workoutmode/transport/WebBleLink';
+import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice } from '../../workoutmode/transport/WebBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
 import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
 
@@ -109,16 +109,18 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
   }, [stopScan, attachBle]);
 
   /**
-   * Auto-reconnect every remembered device the browser still grants —
-   * this is what brings the roster back after a route change.
+   * Auto-reconnect every remembered device — silently. Devices the
+   * page already holds (device cache or the browser grant list) can
+   * be re-connected with `gatt.connect()`, which needs no gesture;
+   * only devices never seen this session are skipped (they still get
+   * a one-click name-filtered Connect).
    */
   const reconnectGranted = useCallback(async () => {
-    const granted = await grantedDevices();
-    for (const dev of granted) {
-      if (connectedAddrs.has(dev.id) || connecting === dev.id) continue;
-      const remembered = store?.find(dev.id);
-      if (!remembered) continue;
-      await attachBle(dev);
+    const granted = new Map((await grantedDevices()).map((d) => [d.id, d]));
+    for (const rec of store?.list() || []) {
+      if (connectedAddrs.has(rec.address) || connecting === rec.address) continue;
+      const dev = cachedDevice(rec.address) || granted.get(rec.address);
+      if (dev) await attachBle(dev);
     }
   }, [connectedAddrs, connecting, store, attachBle]);
 
@@ -136,16 +138,16 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
   }, [store]); // eslint-disable-line
 
   /**
-   * Connect a remembered device — silently via the grant list when
-   * possible; if the grant is gone (or getDevices is unsupported),
-   * a name-filtered picker narrows the choice to this device.
+   * Connect a remembered device — silently via the session cache or
+   * the browser grant list when possible; if neither knows the
+   * device, a name-filtered picker narrows the choice to this device.
    */
   const connectRemembered = useCallback(async (rec) => {
     setConnecting(rec.address);
     setError(null);
     try {
-      const granted = await grantedDevices();
-      const dev = granted.find((g) => g.id === rec.address);
+      const dev = cachedDevice(rec.address)
+        || (await grantedDevices()).find((g) => g.id === rec.address);
       if (dev) {
         await attachBle(dev);
         return;
