@@ -187,7 +187,11 @@ export class ErgSession extends EventTarget {
         segmentIndex: hit?.index ?? -1,
         segment: hit?.segment ?? null,
         segmentOffsetSec: hit?.offsetSec ?? 0,
-        segmentRemainingSec: hit ? hit.segment.endSec - this.elapsedSec : 0,
+        // Floor convention: the second currently in progress counts as
+        // spent, so the countdown visibly reaches 0:00 on the last
+        // second instead of jumping straight from 0:01 to the next
+        // segment (same convention Zwift/TrainerRoad use).
+        segmentRemainingSec: hit ? Math.max(0, hit.segment.endSec - this.elapsedSec - 1) : 0,
         targetWatts: this.lastWrittenTarget,
         biasWatts: this.biasWatts,
         paused: this.paused,

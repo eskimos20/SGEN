@@ -7,12 +7,26 @@ import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
  * (peak-scaled); the cursor sweeps left→right with elapsed time and
  * the active segment glows. Light-theme variant matching SGEN.
  */
-const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
+const WorkoutGraph = ({ timeline, elapsedSec = 0, samples = [], ftp = 0 }) => {
   const segments = timeline?.segments || [];
   const total = timeline?.totalSec || 1;
   const scale = Math.max(120, ...segments.map((s) => Math.max(s.startPct, s.endPct))) * 1.12;
 
   const cursorX = `${Math.min(100, (elapsedSec / total) * 100)}%`;
+
+  // Live overlays — actual power (%FTP, same scale as the bars so the
+  // line rides on top of its target) and HR (fixed 50–200 bpm range).
+  // samples is a live, append-only array — length is the dep that
+  // actually changes as new points arrive.
+  const n = samples.length;
+  const powerPts = useMemo(() => (ftp > 0 ? samples
+    .filter((s) => (s.power ?? 0) > 0)
+    .map((s) => `${((s.sec / total) * 100).toFixed(2)},${(100 - Math.min(1, (s.power / ftp * 100) / scale) * 100).toFixed(2)}`)
+    .join(' ') : ''), [n, ftp, total, scale]);
+  const hrPts = useMemo(() => samples
+    .filter((s) => (s.hr ?? 0) > 0)
+    .map((s) => `${((s.sec / total) * 100).toFixed(2)},${(100 - Math.min(1, Math.max(0, (s.hr - 50) / 150)) * 100).toFixed(2)}`)
+    .join(' '), [n, total]);
 
   const bars = useMemo(() => segments.map((s, i) => {
     const midPct = (s.startPct + s.endPct) / 2;
@@ -53,6 +67,22 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
           </div>
         ))}
       </div>
+
+      {/* Live power + HR overlay — same plot area as the bars */}
+      <svg
+        className="absolute inset-x-3 top-3 bottom-7 pointer-events-none z-[5]"
+        viewBox="0 0 100 100"
+        preserveAspectRatio="none"
+      >
+        {powerPts && (
+          <polyline points={powerPts} fill="none" stroke="#3b82f6" strokeWidth="1.5"
+            strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity="0.95" />
+        )}
+        {hrPts && (
+          <polyline points={hrPts} fill="none" stroke="#ef4444" strokeWidth="1.5"
+            strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity="0.9" />
+        )}
+      </svg>
 
       {/* Cursor — wrapped in the same inset-x-3 as the bars so 0%
           lands exactly on the first bar's left edge. */}

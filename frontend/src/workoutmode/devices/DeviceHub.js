@@ -22,6 +22,9 @@ import { classifyDevice } from './DeviceClassifier.js';
 import { ZwiftControllerDevice } from './ZwiftControllerDevice.js';
 
 export class DeviceHub extends EventTarget {
+  #holdDir;
+  #holdTimer;
+  #lastShiftMs;
   constructor(telemetry) {
     super();
     this.telemetry = telemetry;
@@ -29,6 +32,9 @@ export class DeviceHub extends EventTarget {
     this.takenSides = new Set();
     this.hasClickV1 = false;
     this.trainer = null;
+    this.#holdDir = Shift.NONE;
+    this.#holdTimer = null;
+    this.#lastShiftMs = 0;
     this.ergSession = null;    // set by the page when a workout starts
   }
 
@@ -80,19 +86,44 @@ export class DeviceHub extends EventTarget {
   }
 
   async detachAll() {
+    this.#stopHold();
+    this.#holdDir = Shift.NONE;
     for (const address of [...this.devices.keys()]) await this.detach(address);
   }
 
-  /** Apply a decoded controller event — shifts trim the ERG target. */
+  /** Apply a decoded controller event — shifts trim the ERG target.
+   *  A single press is ±1 W; holding repeats ±1 W every 300 ms until
+   *  the controller reports a release (or its frames stop arriving). */
   onControllerEvent(ev) {
-    if (ev.shift === Shift.UP || ev.shift === Shift.DOWN) {
-      const dir = ev.shift === Shift.UP ? 'UP' : 'DOWN';
-      this.ergSession?.adjustBias(dir === 'UP' ? 5 : -5);
-      this.dispatchEvent(new CustomEvent('shift', { detail: { direction: dir } }));
+    const dir = ev.shift === Shift.UP ? 'UP' : ev.shift === Shift.DOWN ? 'DOWN' : Shift.NONE;
+    if (dir !== this.#holdDir) {
+      this.#holdDir = dir;
+      this.#lastShiftMs = Date.now();
+      this.#stopHold();
+      if (dir !== Shift.NONE) {
+        this.#applyBias(dir === 'UP' ? 1 : -1);
+        this.#holdTimer = setInterval(() => {
+          if (Date.now() - this.#lastShiftMs > 800) { this.#stopHold(); this.#holdDir = Shift.NONE; return; }
+          this.#applyBias(this.#holdDir === 'UP' ? 1 : -1);
+        }, 300);
+      }
+    } else {
+      this.#lastShiftMs = Date.now();
     }
     if (ev.batteryPercent != null) {
       this.dispatchEvent(new CustomEvent('battery', { detail: { percent: ev.batteryPercent } }));
     }
+  }
+
+  #applyBias(delta) {
+    this.ergSession?.adjustBias(delta);
+    this.dispatchEvent(new CustomEvent('shift', {
+      detail: { direction: delta > 0 ? 'UP' : 'DOWN' },
+    }));
+  }
+
+  #stopHold() {
+    if (this.#holdTimer) { clearInterval(this.#holdTimer); this.#holdTimer = null; }
   }
 
   // ── internal ────────────────────────────────────────────────────

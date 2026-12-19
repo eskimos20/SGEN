@@ -242,6 +242,7 @@ const WorkoutMode = () => {
           onExit={backToDevices}
           saving={saving}
           savedResult={savedResult}
+          samples={telemetry.samples}
         />
       )}
     </div>

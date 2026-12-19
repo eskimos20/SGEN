@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Play, Pause, SkipForward, Minus, Plus, Square, Save, X, CheckCircle, ChevronRight } from 'lucide-react';
 import WorkoutGraph from './WorkoutGraph';
 import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
@@ -27,11 +27,22 @@ const Tile = ({ label, value, unit, accent, sub }) => (
 const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
   onStart, onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
-  onSave, onExit, saving, savedResult,
+  onSave, onExit, saving, savedResult, samples,
 }) => {
   const stopped = sessionState.stopped;
   const finished = sessionState.finished;
   const ended = stopped || finished;
+
+  // ±1 W per press; holding the button repeats at ~3 W/s.
+  const biasTimerRef = useRef(null);
+  const startBias = (d) => {
+    onBias(d);
+    biasTimerRef.current = setInterval(() => onBias(d), 300);
+  };
+  const stopBias = () => {
+    if (biasTimerRef.current) { clearInterval(biasTimerRef.current); biasTimerRef.current = null; }
+  };
+  useEffect(() => stopBias, []);
 
   // Rider-entered fields sent with the save payload.
   const [actName, setActName] = useState(workout.name || '');
@@ -48,7 +59,9 @@ const RideScreen = ({
   const nextSeg = segIdx >= 0 ? segments[segIdx + 1] : null;
   const segZone = seg ? zoneColor((seg.startPct + seg.endPct) / 2) : null;
   const segElapsed = seg ? (sessionState.elapsedSec || 0) - seg.startSec : 0;
-  const segProgress = seg?.duration ? Math.min(1, segElapsed / seg.duration) : 0;
+  // +1: the in-progress second counts toward progress so the bar
+  // actually fills to 100% during the segment's final second.
+  const segProgress = seg?.duration ? Math.min(1, (segElapsed + 1) / seg.duration) : 0;
 
   const pct = telemetry.powerWatts && workout.ftp ? Math.round((telemetry.powerWatts / workout.ftp) * 100) : null;
   const powerZone = pct != null ? zoneColor(pct) : null;
@@ -80,7 +93,7 @@ const RideScreen = ({
 
       {/* Workout graph */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
-        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsed} />
+        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsed} samples={samples || []} ftp={workout.ftp} />
 
         {/* Segment progress strip */}
         {seg && (
@@ -187,11 +200,14 @@ const RideScreen = ({
         {(running || paused) && (
           <div className="flex items-center justify-center gap-2 sm:gap-3">
             <button
-              onClick={() => onBias(-5)}
-              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition"
-              title="-5 W"
+              onPointerDown={() => startBias(-1)}
+              onPointerUp={stopBias}
+              onPointerLeave={stopBias}
+              onPointerCancel={stopBias}
+              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
+              title="-1 W (hold to repeat)"
             >
-              <Minus size={20} /><span className="text-[10px] font-medium mt-0.5">5 W</span>
+              <Minus size={20} /><span className="text-[10px] font-medium mt-0.5">1 W</span>
             </button>
             {running ? (
               <button onClick={onPause} className="p-4 sm:p-5 bg-amber-500 hover:bg-amber-400 text-white rounded-2xl transition shadow-sm" title="Pause">
@@ -203,11 +219,14 @@ const RideScreen = ({
               </button>
             )}
             <button
-              onClick={() => onBias(5)}
-              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition"
-              title="+5 W"
+              onPointerDown={() => startBias(1)}
+              onPointerUp={stopBias}
+              onPointerLeave={stopBias}
+              onPointerCancel={stopBias}
+              className="flex flex-col items-center px-3 py-2 sm:px-4 sm:py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition select-none"
+              title="+1 W (hold to repeat)"
             >
-              <Plus size={20} /><span className="text-[10px] font-medium mt-0.5">5 W</span>
+              <Plus size={20} /><span className="text-[10px] font-medium mt-0.5">1 W</span>
             </button>
             <button onClick={onSkip} className="p-3 sm:p-4 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl transition" title="Skip segment">
               <SkipForward size={22} />
