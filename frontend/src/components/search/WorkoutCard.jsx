@@ -23,7 +23,8 @@ const WorkoutCard = ({
   getFtpForWorkout,
   useIndoorFtp = false,
   getSportType,
-  getSportTypeDisplayName
+  getSportTypeDisplayName,
+  chartHeight = 'h-20'
 }) => {
   const workoutId = workout.filename || workout.name || JSON.stringify(workout);
   const isExpanded = expandedWorkoutId === workoutId;
@@ -116,7 +117,7 @@ const WorkoutCard = ({
         <div className="mb-3">
           <WorkoutChart 
             workoutDoc={workout.workout_doc}
-            height="h-20"
+            height={chartHeight}
             ftp={getFtpForWorkout(workout, useIndoorFtp)}
             showTooltip={true}
             usePace={isPaceWorkout}

@@ -391,15 +391,15 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
       )}
 
       {/* Today's scheduled workout — the exact same card the Search
-          Workouts grid renders, centered, and its bottom action is
-          Start Workout instead of Schedule. */}
+          Workouts grid renders, full-width like Connected devices,
+          and its bottom action is Start Workout instead of Schedule. */}
       {todaysWorkouts.length > 0 && (
-        <div className="max-w-md mx-auto space-y-3">
+        <div className="space-y-3">
           {todaysWorkouts.map((e, i) => (
             <WorkoutCard
               key={e.id || i}
               workout={asWorkout(e, indoorFtp)}
-              expandedWorkoutId={`event-${e.id}`}
+              chartHeight="h-28"
               onHover={() => {}}
               onLeave={() => {}}
               onView={() => onStart(e)}
