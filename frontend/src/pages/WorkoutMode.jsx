@@ -8,12 +8,12 @@ import { WorkoutTimeline } from '../workoutmode/session/WorkoutTimeline';
 import { ErgSession } from '../workoutmode/session/ErgSession';
 import { SessionRecorder } from '../workoutmode/session/SessionRecorder';
 import DevicePanel from '../components/workoutmode/DevicePanel';
-import WorkoutPicker from '../components/workoutmode/WorkoutPicker';
 import RideScreen from '../components/workoutmode/RideScreen';
 
 /**
  * Workout Mode — TrainerRoad-style indoor session page.
- * Three phases: devices → pick workout → ride.
+ * Two phases: devices → ride. The ride launches today's scheduled
+ * workout straight into the player — no workout search here.
  *
  * The device layer is a module singleton (getWorkoutRuntime) so BLE
  * links stay attached — and stay visible — across route changes.
@@ -22,7 +22,7 @@ const WorkoutMode = () => {
   const { user } = useAuth();
   const { calendarEvents, fetchCalendarData } = useCalendar();
 
-  // Phase: 'devices' → 'pick' → 'ride'
+  // Phase: 'devices' → 'ride'
   const [phase, setPhase] = useState('devices');
   const [workout, setWorkout] = useState(null);       // {name, steps, description, source}
   const [session, setSession] = useState(null);       // live ErgSession
@@ -87,6 +87,23 @@ const WorkoutMode = () => {
     });
   }, [calendarEvents]);
 
+  // Athlete profile → the indoor FTP the ride runs against.
+  const [athleteProfile, setAthleteProfile] = useState(null);
+  useEffect(() => {
+    api.get('/statistics/athlete-profile')
+      .then((r) => setAthleteProfile(r.data))
+      .catch(() => {});
+  }, []);
+
+  const indoorFtp = useMemo(() => {
+    const settings = athleteProfile?.sportSettings;
+    if (Array.isArray(settings)) {
+      const ride = settings.find((s) => s.types?.includes('Ride'));
+      if (ride) return ride.indoor_ftp > 0 ? ride.indoor_ftp : (ride.ftp || 200);
+    }
+    return 200;
+  }, [athleteProfile]);
+
   useEffect(() => {
     if (!calendarEvents?.length) {
       const now = new Date();
@@ -124,17 +141,24 @@ const WorkoutMode = () => {
     }
   }, [hub, telemetry, disposeSession]);
 
+  const startScheduled = useCallback((e) => {
+    const steps = e.workout_doc?.steps || e.steps;
+    if (!steps?.length) return;
+    startWorkout({
+      name: e.name || 'Workout',
+      description: e.description || '',
+      steps,
+      ftp: indoorFtp,
+      indoorFtp,
+      source: e,
+    });
+  }, [indoorFtp, startWorkout]);
+
   const endRide = useCallback(async () => {
     if (!session) return;
     await session.stop();
     recorderRef.current?.finalize(telemetry.samples);
   }, [session, telemetry]);
-
-  const resumeRide = useCallback(async () => {
-    if (!session) return;
-    setSavedResult(null);
-    await session.continueRide();
-  }, [session]);
 
   // ── Save + upload ──────────────────────────────────────────────
   const saveSession = useCallback(async (meta = {}) => {
@@ -170,7 +194,6 @@ const WorkoutMode = () => {
 
   const steps = [
     { id: 'devices', label: 'Devices' },
-    { id: 'pick', label: 'Workout' },
     { id: 'ride', label: 'Ride' },
   ];
   const stepIndex = steps.findIndex((s) => s.id === phase);
@@ -182,7 +205,7 @@ const WorkoutMode = () => {
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Workout Mode</h1>
-            <p className="text-sm text-gray-600 mt-0.5">Connect your trainer, pick a workout, ride</p>
+            <p className="text-sm text-gray-600 mt-0.5">Connect your trainer and ride today's scheduled workout</p>
           </div>
           <div className="flex items-center gap-1">
             {steps.map((s, i) => (
@@ -209,17 +232,8 @@ const WorkoutMode = () => {
           hub={hub}
           store={store}
           riderWeightKg={riderWeightKg}
-          onContinue={() => setPhase('pick')}
-        />
-      )}
-      {phase === 'pick' && (
-        <WorkoutPicker
           todaysWorkouts={todaysWorkouts}
-          onSelect={startWorkout}
-          onBack={() => setPhase('devices')}
-          trainerConnected={!!hub.trainer}
-          user={user}
-          onCalendarRefresh={fetchCalendarData}
+          onStart={startScheduled}
         />
       )}
       {phase === 'ride' && workout && (
@@ -232,7 +246,6 @@ const WorkoutMode = () => {
           onEnd={endRide}
           onPause={() => session?.pause()}
           onResume={() => session?.resume()}
-          onResumeRide={resumeRide}
           onSkip={() => session?.skipSegment()}
           onBias={(d) => session?.adjustBias(d)}
           onSave={saveSession}

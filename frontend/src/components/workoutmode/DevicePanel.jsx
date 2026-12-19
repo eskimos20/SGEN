@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Bluetooth, Plus, Trash2, Zap, Heart, Gamepad2, Bike, ArrowRight, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
+import { Bluetooth, Trash2, Zap, Heart, Gamepad2, Bike, Calendar, Clock, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
 import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice, cachedDeviceByName } from '../../workoutmode/transport/WebBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
 import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
+import { flattenSteps, calculateWorkoutMetrics } from '../../utils/workoutUtils';
+import WorkoutPreview, { fmtDur } from './WorkoutPreview';
 
 const ROLE_META = {
   trainer: { icon: Bike, label: 'Trainer', color: 'text-orange-600', bg: 'bg-orange-100' },
@@ -16,7 +18,7 @@ const ROLE_META = {
  * DevicePanel — GearLink-style device list over Web Bluetooth:
  * scan + connect, connected roster, remembered devices.
  */
-const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
+const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart }) => {
   const [devices, setDevices] = useState([]);
   const [paired, setPaired] = useState(store?.list() || []);
   const [scanning, setScanning] = useState(false);
@@ -192,6 +194,11 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
 
   const readyCount = devices.filter((d) => d.state === 'READY').length;
 
+  // One unified device list: live roster entries first, then
+  // remembered devices that aren't attached right now.
+  const rememberedOnly = paired.filter((d) => !devices.some((x) => x.address === d.address));
+  const roster = [...devices, ...rememberedOnly];
+
   const DeviceRow = ({ d, connected, showConnect }) => {
     const meta = ROLE_META[d.role] || ROLE_META.unknown;
     const Icon = meta.icon;
@@ -215,7 +222,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
             <span className="flex items-center gap-1.5 text-xs font-medium text-green-700 bg-green-100 px-2.5 py-1 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Connected
             </span>
-            <button onClick={() => detach(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect">
+            <button onClick={() => forget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect & forget">
               <Trash2 size={16} />
             </button>
           </>
@@ -247,51 +254,53 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
         </div>
       )}
 
-      {/* Connected devices */}
+      {/* Devices — live roster + remembered devices in one list,
+          remembered rows get Connect / forget actions. */}
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between mb-4 gap-3">
           <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
             <Bluetooth size={20} className="text-primary-600" /> Connected devices
+            <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${readyCount ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
+              {readyCount} active
+            </span>
           </h2>
-          <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${readyCount ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-            {readyCount} active
-          </span>
-        </div>
-        <div className="space-y-2">
-          {devices.length === 0 ? (
-            <div className="text-center py-8 text-gray-500 text-sm">
-              <Bluetooth size={32} className="mx-auto mb-3 text-gray-300" />
-              No devices connected yet — scan below to add your trainer and controllers
-            </div>
-          ) : devices.map((d) => (
-            <DeviceRow key={d.address} d={d} connected={d.state === 'READY'} />
-          ))}
-        </div>
-
-        <div className="mt-4 text-center">
           {inlineScan ? (
             <button
               onClick={scanning ? stopScan : startScan}
               disabled={!bleOk}
-              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-lg font-medium transition ${
+              className={`px-3 sm:px-4 py-2 rounded-lg font-medium transition-colors text-xs sm:text-sm inline-flex items-center gap-1.5 ${
                 scanning
-                  ? 'bg-gray-100 hover:bg-gray-200 text-gray-700'
-                  : 'bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white'
+                  ? 'border border-gray-300 text-gray-700 bg-white hover:bg-gray-100'
+                  : 'bg-primary-600 text-white hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400'
               }`}
             >
-              {scanning ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-              {scanning ? 'Stop scan' : 'Scan for devices'}
+              {scanning && <Loader2 size={14} className="animate-spin" />}
+              {scanning ? 'Stop' : 'Scan'}
             </button>
           ) : (
             <button
               onClick={scanBle}
               disabled={scanning || !bleOk}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-lg font-medium transition"
+              className="px-3 sm:px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-semibold disabled:bg-gray-200 disabled:text-gray-400 text-xs sm:text-sm"
             >
-              {scanning ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
-              {scanning ? 'Pick a device…' : 'Scan for devices'}
+              {scanning ? 'Pick a device…' : 'Scan'}
             </button>
           )}
+        </div>
+        <div className="space-y-2">
+          {roster.length === 0 ? (
+            <div className="text-center py-8 text-gray-500 text-sm">
+              <Bluetooth size={32} className="mx-auto mb-3 text-gray-300" />
+              No devices yet — scan to add your trainer and controllers
+            </div>
+          ) : roster.map((d) => (
+            <DeviceRow
+              key={d.address}
+              d={d}
+              connected={d.state === 'READY'}
+              showConnect={d.state !== 'READY'}
+            />
+          ))}
         </div>
       </div>
 
@@ -349,34 +358,57 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
         </div>
       )}
 
-      {/* Remembered devices */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Remembered devices</h2>
-        <div className="space-y-2">
-          {paired.length === 0 ? (
-            <div className="text-center py-4 text-gray-500 text-sm">Nothing remembered yet — connected devices are saved automatically</div>
-          ) : paired.map((d) => (
-            <DeviceRow
-              key={d.address}
-              d={d}
-              connected={devices.some((x) => x.address === d.address && x.state === 'READY')}
-              showConnect={!connectedAddrs.has(d.address)}
-            />
-          ))}
-        </div>
-      </div>
-
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>
       )}
 
-      <div className="text-center">
+      {/* Today's scheduled workout — the session Start Workout
+          launches straight into. No scheduled workout, no ride. */}
+      {todaysWorkouts.length > 0 && (
+        <div className="bg-gradient-to-r from-primary-50 to-blue-50 rounded-xl border border-primary-200 p-3 sm:p-4 space-y-3">
+          {todaysWorkouts.map((e, i) => {
+            const steps = e.workout_doc?.steps || [];
+            const flat = flattenSteps(steps);
+            const dur = flat.reduce((a, s) => a + (s.duration || 0), 0);
+            const metrics = calculateWorkoutMetrics(e.workout_doc, e.indoorFtp || e.ftp || 200);
+            return (
+              <button
+                key={e.id || i}
+                onClick={() => onStart(e)}
+                className="w-full text-left bg-white border border-primary-200 hover:border-primary-400 hover:shadow-md rounded-xl p-4 transition group"
+              >
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div className="flex items-baseline gap-2 min-w-0">
+                    <span className="shrink-0 text-xs font-semibold text-primary-700 uppercase tracking-wide flex items-center gap-1.5">
+                      <Calendar size={13} /> Today's scheduled workout
+                    </span>
+                    <span className="font-semibold text-gray-900 group-hover:text-primary-700 transition truncate">{e.name || 'Workout'}</span>
+                  </div>
+                  <div className="shrink-0 text-xs text-gray-500 flex items-center gap-3">
+                    <span className="flex items-center gap-1"><Clock size={12} />{fmtDur(dur)}</span>
+                    {metrics?.tss != null && <span className="flex items-center gap-1"><Zap size={12} />{metrics.tss} TSS</span>}
+                  </div>
+                </div>
+                <WorkoutPreview steps={steps} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex items-center gap-3">
         <button
-          onClick={onContinue}
-          className="inline-flex items-center gap-2 px-6 py-2.5 bg-primary-600 hover:bg-primary-700 text-white rounded-lg font-semibold transition shadow-sm"
+          onClick={() => todaysWorkouts.length > 0 && onStart(todaysWorkouts[0])}
+          disabled={todaysWorkouts.length === 0}
+          className="px-3 sm:px-4 py-2 bg-primary-600 text-white rounded-lg hover:bg-primary-700 transition-colors font-semibold disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm"
         >
-          Continue to workouts <ArrowRight size={18} />
+          Start Workout
         </button>
+        {todaysWorkouts.length === 0 && (
+          <span className="text-sm font-medium text-red-600">
+            No scheduled workout today — you need a scheduled workout to start a ride
+          </span>
+        )}
       </div>
     </div>
   );
