@@ -10,9 +10,15 @@ export const fetchCalendarEvents = async (currentDate, calendarEvents, calendarA
   
   // Check if we already have data for this range from shared context
   const hasData = isDateRangeCovered(oldest, newest);
-  
+  const applyResponse = (fresh) => {
+    if (!fresh) return;
+    setEvents(fresh.events || []);
+    setActivities(fresh.activities || []);
+  };
+
   if (hasData) {
-    // Filter context data for the visible range
+    // Filter context data for the visible range — render the cache
+    // immediately so the page never blanks.
     const filteredEvents = calendarEvents.filter(e => {
       const date = e.start_date_local?.substring(0, 10);
       return date >= oldest && date <= newest;
@@ -24,18 +30,19 @@ export const fetchCalendarEvents = async (currentDate, calendarEvents, calendarA
     setEvents(filteredEvents);
     setActivities(filteredActivities);
     setLoading(false);
+    // The cache may predate uploads/syncs from other devices or this
+    // session's own saves — revalidate in the background.
+    try {
+      applyResponse(await fetchCalendarData(oldest, newest));
+    } catch (_) { /* cached view stays */ }
     return;
   }
-  
+
   // Otherwise fetch fresh data for the extended range
   setLoading(true);
   setError(null);
   try {
-    await fetchCalendarData(oldest, newest);
-    
-    // After fetching, the context will be updated with merged data
-    // The useEffect will trigger again with the updated context data
-    // and will filter the data correctly
+    applyResponse(await fetchCalendarData(oldest, newest));
   } catch (err) {
     if (err.response?.status === 403) {
       console.error('📅 CalendarService: 403 Forbidden - authentication/authorization issue');
