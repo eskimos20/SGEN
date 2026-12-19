@@ -3,14 +3,14 @@ import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
 
 /**
  * WorkoutGraph — the full workout as zone-colored bars with a
- * time-following cursor. TrainerRoad-style: bars = segments, height =
- * %FTP (peak-scaled), a vertical cursor sweeps left→right with
- * elapsed time, and the active segment glows.
+ * time-following cursor. Bars = segments, height = %FTP
+ * (peak-scaled); the cursor sweeps left→right with elapsed time and
+ * the active segment glows. Light-theme variant matching SGEN.
  */
-const WorkoutGraph = ({ timeline, elapsedSec = 0, maxPct = 0 }) => {
+const WorkoutGraph = ({ timeline, elapsedSec = 0 }) => {
   const segments = timeline?.segments || [];
   const total = timeline?.totalSec || 1;
-  const scale = Math.max(120, maxPct, ...segments.map((s) => Math.max(s.startPct, s.endPct))) * 1.15;
+  const scale = Math.max(120, ...segments.map((s) => Math.max(s.startPct, s.endPct))) * 1.12;
 
   const cursorX = `${Math.min(100, (elapsedSec / total) * 100)}%`;
 
@@ -18,36 +18,36 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, maxPct = 0 }) => {
     const midPct = (s.startPct + s.endPct) / 2;
     const { color } = zoneColor(midPct);
     const left = (s.startSec / total) * 100;
-    const width = (s.duration / total) * 100;
+    const width = Math.max(0.4, (s.duration / total) * 100);
     const hTop = (Math.max(s.startPct, s.endPct) / scale) * 100;
-    const active = elapsedSec >= s.startSec && elapsedSec < s.endSec;
-    // Ramps render as trapezoids via clip-path.
     const low = (Math.min(s.startPct, s.endPct) / scale) * 100;
+    const active = elapsedSec >= s.startSec && elapsedSec < s.endSec;
+    const done = elapsedSec >= s.endSec;
     const clip = s.isRamp
       ? s.endPct > s.startPct
         ? `polygon(0 ${100 - low}%, 100% 0, 100% 100%, 0 100%)`
         : `polygon(0 0, 100% ${100 - low}%, 100% 100%, 0 100%)`
       : 'none';
-    return { i, left, width, hTop, color, active, clip, s };
+    return { i, left, width, hTop, color, active, done, clip, s };
   }), [segments, total, scale, elapsedSec]);
 
   return (
-    <div className="relative w-full h-48 sm:h-56 bg-gray-900/60 rounded-xl overflow-hidden border border-gray-800">
+    <div className="relative w-full h-44 sm:h-56 bg-gray-50 rounded-xl overflow-hidden border border-gray-200">
       {/* Bars */}
-      <div className="absolute inset-x-3 bottom-8 top-3 flex">
-        {bars.map(({ i, left, width, hTop, color, active, clip, s }) => (
+      <div className="absolute inset-x-3 top-3 bottom-7">
+        {bars.map(({ i, left, width, hTop, color, active, done, clip }) => (
           <div
             key={i}
-            className="absolute bottom-0 transition-all"
-            style={{ left: `${left}%`, width: `${width}%`, height: `${hTop}%`, padding: '0 1px' }}
+            className="absolute bottom-0"
+            style={{ left: `${left}%`, width: `${width}%`, height: `${hTop}%`, padding: '0 0.5px' }}
           >
             <div
-              className="w-full h-full rounded-t-sm"
+              className="w-full h-full rounded-t-[3px] transition-opacity duration-500"
               style={{
                 backgroundColor: color,
                 clipPath: clip,
-                opacity: elapsedSec > 0 && !active && elapsedSec >= s.endSec ? 0.35 : active ? 1 : 0.75,
-                boxShadow: active ? `0 0 12px ${color}80` : 'none',
+                opacity: done ? 0.3 : active ? 1 : 0.7,
+                boxShadow: active ? `0 0 0 2px ${color}` : 'none',
               }}
             />
           </div>
@@ -56,18 +56,17 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, maxPct = 0 }) => {
 
       {/* Cursor */}
       <div
-        className="absolute top-0 bottom-0 w-0.5 bg-white/90 z-10 transition-[left] duration-1000 ease-linear"
-        style={{ left: cursorX }}
+        className="absolute top-0 bottom-0 w-[2px] bg-gray-900 z-10 transition-[left] duration-1000 ease-linear"
+        style={{ left: `calc(${cursorX} * 0.96 + 2%)` }}
       >
-        <div className="absolute -top-0 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-white" />
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-gray-900" />
       </div>
 
-      {/* Time ticks */}
-      <div className="absolute bottom-1 inset-x-3 flex justify-between text-[10px] text-gray-500">
+      {/* Time axis */}
+      <div className="absolute bottom-1.5 inset-x-3 flex justify-between text-[10px] font-medium text-gray-400 tabular-nums">
         {[0, 0.25, 0.5, 0.75, 1].map((f) => {
           const s = Math.round(total * f);
-          const m = Math.floor(s / 60);
-          return <span key={f}>{m}:{(s % 60).toString().padStart(2, '0')}</span>;
+          return <span key={f}>{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>;
         })}
       </div>
     </div>

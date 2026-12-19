@@ -2,9 +2,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
 import api from '../api/axios';
-import { TelemetryStore } from '../workoutmode/session/TelemetryStore';
-import { DeviceHub } from '../workoutmode/devices/DeviceHub';
-import { PairedDeviceStore } from '../workoutmode/devices/PairedDeviceStore';
+import { getWorkoutRuntime } from '../workoutmode/WorkoutRuntime';
 import { WorkoutTimeline } from '../workoutmode/session/WorkoutTimeline';
 import { ErgSession } from '../workoutmode/session/ErgSession';
 import { SessionRecorder } from '../workoutmode/session/SessionRecorder';
@@ -15,6 +13,9 @@ import RideScreen from '../components/workoutmode/RideScreen';
 /**
  * Workout Mode — TrainerRoad-style indoor session page.
  * Three phases: devices → pick workout → ride.
+ *
+ * The device layer is a module singleton (getWorkoutRuntime) so BLE
+ * links stay attached — and stay visible — across route changes.
  */
 const WorkoutMode = () => {
   const { user } = useAuth();
@@ -29,25 +30,20 @@ const WorkoutMode = () => {
   const [saving, setSaving] = useState(false);
   const [savedResult, setSavedResult] = useState(null);
 
-  // Long-lived singletons — kept in refs so they survive re-renders.
-  const telemetryRef = useRef(null);
-  const hubRef = useRef(null);
-  const storeRef = useRef(null);
+  const { telemetry, hub, store } = useMemo(
+    () => getWorkoutRuntime(user?.username, api), [user?.username]);
+
   const recorderRef = useRef(null);
 
-  if (!telemetryRef.current) {
-    telemetryRef.current = new TelemetryStore();
-    hubRef.current = new DeviceHub(telemetryRef.current);
-    storeRef.current = new PairedDeviceStore(user?.username || 'anon', api);
-    telemetryRef.current.addEventListener('telemetry', (e) => setTelemetryState({ ...e.detail }));
-  }
+  // Mirror live telemetry into render state.
+  useEffect(() => {
+    const onTelemetry = (e) => setTelemetryState({ ...e.detail });
+    telemetry.addEventListener('telemetry', onTelemetry);
+    return () => telemetry.removeEventListener('telemetry', onTelemetry);
+  }, [telemetry]);
 
-  const hub = hubRef.current;
-  const store = storeRef.current;
-  const telemetry = telemetryRef.current;
-
-  // Sync remembered devices once on mount.
-  useEffect(() => { store.sync(); }, [store]);
+  // Sync remembered devices once the store exists.
+  useEffect(() => { store?.sync(); }, [store]);
 
   // Rider weight for vendor protocols — from user profile if present.
   const riderWeightKg = useCallback(() => user?.weightKg || user?.weight || 75, [user]);
@@ -128,8 +124,42 @@ const WorkoutMode = () => {
     setPhase('devices');
   }, [telemetry]);
 
+  const steps = [
+    { id: 'devices', label: 'Devices' },
+    { id: 'pick', label: 'Workout' },
+    { id: 'ride', label: 'Ride' },
+  ];
+  const stepIndex = steps.findIndex((s) => s.id === phase);
+
   return (
-    <div className="min-h-screen bg-gray-950 text-white">
+    <div className="w-full max-w-[1600px] mx-auto space-y-4 sm:space-y-6 p-2 sm:p-4 lg:p-6">
+      {/* Header + steps */}
+      <div className="bg-gradient-to-r from-primary-50 to-blue-50 rounded-xl sm:shadow-sm p-3 sm:p-6 border-b sm:border border-gray-200">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Workout Mode</h1>
+            <p className="text-sm text-gray-600 mt-0.5">Connect your trainer, pick a workout, ride</p>
+          </div>
+          <div className="flex items-center gap-1">
+            {steps.map((s, i) => (
+              <div key={s.id} className="flex items-center">
+                {i > 0 && <div className={`w-6 sm:w-8 h-px mx-1 ${i <= stepIndex ? 'bg-primary-400' : 'bg-gray-300'}`} />}
+                <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                  i === stepIndex ? 'bg-primary-600 text-white'
+                    : i < stepIndex ? 'bg-primary-100 text-primary-700'
+                    : 'bg-white/60 text-gray-500'
+                }`}>
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    i === stepIndex ? 'bg-white/25' : i < stepIndex ? 'bg-primary-600 text-white' : 'bg-gray-200 text-gray-500'
+                  }`}>{i + 1}</span>
+                  <span className="hidden sm:inline">{s.label}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
       {phase === 'devices' && (
         <DevicePanel
           hub={hub}

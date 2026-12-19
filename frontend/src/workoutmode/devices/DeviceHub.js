@@ -18,6 +18,7 @@ import { parseBikeData, parsePowerMeasurement, cadenceFromCrank } from '../proto
 import { CscDecoder, parseHeartRate } from '../protocol/CscCodec.js';
 import { createTrainer } from '../trainer/TrainerFactory.js';
 import { classifyDevice } from './DeviceClassifier.js';
+import { ZwiftControllerDevice } from './ZwiftControllerDevice.js';
 
 export class DeviceHub extends EventTarget {
   constructor(telemetry) {
@@ -55,7 +56,10 @@ export class DeviceHub extends EventTarget {
       else this.hasClickV1 = true;
       entry.decoder = new ZapDecoder(side);
       entry.side = side;
-      await link.enableNotifications(BleIds.ZWIFT_SERVICE, BleIds.ZWIFT_ASYNC);
+      // Handshake picks the legacy ZAP or fc82 service — whichever the
+      // firmware actually exposes — and starts the async stream.
+      entry.zwiftDevice = new ZwiftControllerDevice(link);
+      entry.asyncChar = await entry.zwiftDevice.init();
     } else if (role === 'hr') {
       await link.enableNotifications(BleIds.HR_SERVICE, BleIds.HR_MEASUREMENT);
     }
@@ -143,15 +147,15 @@ export class DeviceHub extends EventTarget {
         if (bpm != null) this.telemetry.update({ heartRate: bpm });
         break;
       }
-      case BleIds.ZWIFT_ASYNC: {
-        if (entry.decoder) {
+      default: {
+        // Zwift async channel — the char is resolved per-device at init
+        // (legacy ZAP or fc82 tail scheme).
+        if (entry.decoder && char === entry.asyncChar?.toLowerCase()) {
           const ev = entry.decoder.feed(value);
           this.onControllerEvent(ev);
         }
         break;
       }
-      default:
-        break;
     }
   }
 

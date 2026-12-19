@@ -50,7 +50,7 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/", "/index.html", "/assets/**", "/static/**", "/**/*.js", "/**/*.css", "/**/*.ico", "/**/*.svg", "/**/*.png", "/**/*.jpg", "/**/*.jpeg", "/**/*.gif", "/**/*.woff", "/**/*.woff2", "/**/*.ttf", "/**/*.eot").permitAll()
-                        .requestMatchers("/login", "/dashboard", "/profile", "/statistics", "/calendar", "/workout-creator", "/search-workouts", "/achievements", "/nutrition", "/gear", "/connections", "/bikefit", "/admin", "/monitoring", "/change-password").permitAll()
+                        .requestMatchers("/login", "/dashboard", "/profile", "/statistics", "/calendar", "/workout-creator", "/workout-mode", "/search-workouts", "/achievements", "/nutrition", "/gear", "/connections", "/bikefit", "/admin", "/monitoring", "/change-password").permitAll()
                         .requestMatchers("/api/auth/login", "/api/auth/bootstrap-status").permitAll()
                         .requestMatchers(request -> databaseSettingsService.isBootstrapMode()
                                 && !isAllowedDuringBootstrap(request)).denyAll()

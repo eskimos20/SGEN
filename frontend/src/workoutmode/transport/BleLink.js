@@ -40,6 +40,15 @@ export class BleLink extends EventTarget {
     return false; // transports that can enumerate chars override
   }
 
+  /**
+   * Characteristic UUIDs within a service — needed by drivers that
+   * pick chars by tail id (Zwift fc82). Transports that can enumerate
+   * return the real list; others return [].
+   */
+  async characteristicUuids(serviceUuid) {
+    return [];
+  }
+
   #emit(detail) {
     this.dispatchEvent(new CustomEvent('ble', { detail }));
   }

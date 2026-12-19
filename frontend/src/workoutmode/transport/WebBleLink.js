@@ -109,6 +109,16 @@ export class WebBleLink extends BleLink {
     return true;
   }
 
+  async characteristicUuids(serviceUuid) {
+    try {
+      const svc = await this.#service(serviceUuid);
+      const chars = await svc.getCharacteristics();
+      return chars.map((c) => c.uuid.toLowerCase());
+    } catch (_) {
+      return [];
+    }
+  }
+
   async teardown() {
     for (const s of this.#subs) {
       try {

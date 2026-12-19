@@ -108,3 +108,13 @@ export const ZwiftMsg = Object.freeze({
   RIDE: 0x23,
   BATTERY: 0x15,
 });
+
+/** "RideOn" greeting — wakes the controller's async stream. */
+export const RIDE_ON = Uint8Array.from([0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e]);
+
+/** Characteristic tail ids shared by the legacy ZAP and fc82 services. */
+export const ZwiftTail = Object.freeze({
+  ASYNC: 0x0002,
+  WRITE: 0x0003,
+  SYNC: 0x0004,
+});
