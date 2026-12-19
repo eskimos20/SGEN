@@ -16,6 +16,7 @@ import { BleIds } from '../protocol/BleIds.js';
 import { ZapDecoder, sideFor, Shift } from '../protocol/ZapDecoder.js';
 import { parseBikeData, parsePowerMeasurement, cadenceFromCrank } from '../protocol/FtmsCodec.js';
 import { CscDecoder, parseHeartRate } from '../protocol/CscCodec.js';
+import { parseDataPage, parseGeneralFePage } from '../protocol/TacxCodec.js';
 import { createTrainer } from '../trainer/TrainerFactory.js';
 import { classifyDevice } from './DeviceClassifier.js';
 import { ZwiftControllerDevice } from './ZwiftControllerDevice.js';
@@ -148,6 +149,19 @@ export class DeviceHub extends EventTarget {
       case BleIds.HR_MEASUREMENT: {
         const bpm = parseHeartRate(value);
         if (bpm != null) this.telemetry.update({ heartRate: bpm });
+        break;
+      }
+      case BleIds.TACX_UART_RX: {
+        // Tacx Neo keeps speed/HR off FTMS entirely — they stream as
+        // FE-C pages on the proprietary UART notify channel instead.
+        const page = parseDataPage(value);
+        const fe = page ? parseGeneralFePage(page.payload) : null;
+        if (!fe) break;
+        const patch = {};
+        if (fe.speedKmh != null) patch.speedKmh = fe.speedKmh;
+        if (fe.heartRate != null) patch.heartRate = fe.heartRate;
+        if (fe.distanceMeters != null) patch.distanceMeters = fe.distanceMeters;
+        if (Object.keys(patch).length) this.telemetry.update(patch);
         break;
       }
       default: {

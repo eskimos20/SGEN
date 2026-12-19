@@ -71,3 +71,33 @@ export function encodeBasicResistance(percent) {
   frame[12] = xorChecksum(frame);
   return frame;
 }
+
+/**
+ * Incoming Tacx UART frame → decoded FE-C data page, or null.
+ * Layout mirrors the TX builders: 0xA4 sync, length, message id,
+ * channel, payload, checksum. Broadcast data pages arrive as msg 0x4E
+ * with an 8-byte ANT payload.
+ */
+export function parseDataPage(data) {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (bytes.length < 5 || bytes[0] !== 0xa4) return null;
+  const len = bytes[1];
+  if (bytes.length < len + 3 || bytes[2] !== 0x4e) return null;
+  return { channel: bytes[3], payload: bytes.slice(4, 4 + len - 1) };
+}
+
+/**
+ * FE-C General FE Data page (0x10) → {speedKmh, distanceMeters,
+ * heartRate}. Payload: page, equipment type, elapsed (0.25 s),
+ * distance (m), speed u16 LE (0.001 m/s), HR, caps/FE-state.
+ * Speed 0xffff marks "invalid" on some firmwares — treated as absent.
+ */
+export function parseGeneralFePage(payload) {
+  if (!payload || payload.length < 8 || payload[0] !== 0x10) return null;
+  const speedRaw = payload[4] | (payload[5] << 8);
+  return {
+    distanceMeters: payload[3],
+    speedKmh: speedRaw === 0xffff ? null : speedRaw * 0.001 * 3.6,
+    heartRate: payload[6] === 0xff ? null : payload[6],
+  };
+}
