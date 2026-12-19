@@ -1,0 +1,146 @@
+/**
+ * Web Bluetooth implementation of BleLink — wraps a BluetoothDevice,
+ * its GATT server and characteristic notification listeners.
+ *
+ * Differences from native stacks to be aware of:
+ *  - Web Bluetooth has no explicit "discover services" — getPrimaryService
+ *    resolves lazily; we enumerate via getPrimaryServices().
+ *  - Notifications arrive per-characteristic; we tag each subscription
+ *    with its service/char UUIDs for the event stream.
+ *  - indicate=true means startNotifications still works — the stack
+ *    writes the CCCD itself.
+ */
+import { BleLink } from './BleLink.js';
+
+export class WebBleLink extends BleLink {
+  /** @param {BluetoothDevice} device */
+  constructor(device) {
+    super();
+    this.device = device;
+    this.server = null;
+    this.state = 'DISCONNECTED';
+    this.#services = new Map(); // uuid -> BluetoothRemoteGATTService
+    this.#subs = [];            // {serviceUuid, charUuid, char, handler}
+    device.addEventListener('gattserverdisconnected', () => {
+      this.state = 'DISCONNECTED';
+      this.emitState(this.state);
+    });
+  }
+
+  #services;
+  #subs;
+
+  get name() { return this.device.name || 'Unknown'; }
+  get address() { return this.device.id; }
+
+  serviceUuids() { return [...this.#services.keys()]; }
+
+  async connect() {
+    if (this.state === 'READY') return;
+    this.state = 'CONNECTING';
+    this.emitState(this.state);
+    try {
+      this.server = await this.device.gatt.connect();
+      // Enumerate services up front — drivers query serviceUuids() to
+      // pick their protocol, so discovery must complete first.
+      const svcs = await this.server.getPrimaryServices();
+      for (const s of svcs) this.#services.set(s.uuid.toLowerCase(), s);
+      this.state = 'READY';
+      this.emitState(this.state);
+    } catch (e) {
+      this.state = 'DISCONNECTED';
+      this.emitState(this.state);
+      throw e;
+    }
+  }
+
+  async disconnect() {
+    try { this.device.gatt?.disconnect(); } catch (_) { /* already gone */ }
+    this.state = 'DISCONNECTED';
+    this.emitState(this.state);
+  }
+
+  async #service(uuid) {
+    const key = uuid.toLowerCase();
+    let svc = this.#services.get(key);
+    if (!svc) {
+      svc = await this.server.getPrimaryService(key);
+      this.#services.set(key, svc);
+    }
+    return svc;
+  }
+
+  async read(serviceUuid, charUuid) {
+    const svc = await this.#service(serviceUuid);
+    const char = await svc.getCharacteristic(charUuid.toLowerCase());
+    const v = await char.readValue();
+    return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  }
+
+  async write(serviceUuid, charUuid, value, withResponse = true) {
+    const svc = await this.#service(serviceUuid);
+    const char = await svc.getCharacteristic(charUuid.toLowerCase());
+    if (withResponse && char.properties.write) {
+      await char.writeValueWithResponse(value);
+    } else {
+      await char.writeValueWithoutResponse(value);
+    }
+  }
+
+  async enableNotifications(serviceUuid, charUuid, indicate = false) {
+    const svc = await this.#service(serviceUuid);
+    const char = await svc.getCharacteristic(charUuid.toLowerCase());
+    const handler = (ev) => {
+      const v = ev.target.value;
+      this.emitNotification(serviceUuid, charUuid,
+        new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    };
+    char.addEventListener('characteristicvaluechanged', handler);
+    await char.startNotifications();
+    this.#subs.push({ serviceUuid, charUuid, char, handler });
+  }
+
+  hasCharacteristic(serviceUuid, charUuid) {
+    const svc = this.#services.get(serviceUuid.toLowerCase());
+    if (!svc) return false;
+    // Characteristic enumeration is async in Web BLE; drivers use this
+    // only for vendor-service checks which pass at service level, so a
+    // service hit is treated as sufficient here.
+    return true;
+  }
+
+  async teardown() {
+    for (const s of this.#subs) {
+      try {
+        s.char.removeEventListener('characteristicvaluechanged', s.handler);
+        await s.char.stopNotifications();
+      } catch (_) { /* link already down */ }
+    }
+    this.#subs = [];
+    await this.disconnect();
+  }
+}
+
+/** Whether this browser can do BLE at all (Chrome/Edge/Opera + HTTPS). */
+export const webBleSupported = () => typeof navigator !== 'undefined' && !!navigator.bluetooth;
+
+/**
+ * Previously-granted devices (Chrome 85+). Returns [] where the API
+ * is missing or no grants exist — never throws.
+ */
+export async function grantedDevices() {
+  if (!webBleSupported() || !navigator.bluetooth.getDevices) return [];
+  try { return await navigator.bluetooth.getDevices(); } catch (_) { return []; }
+}
+
+/**
+ * Interactive picker — must be called from a user gesture.
+ * acceptAllDevices + the full optionalServices list keeps one grant
+ * covering trainer, controllers and sensors alike.
+ */
+export async function requestDevice(optionalServices) {
+  return navigator.bluetooth.requestDevice({
+    acceptAllDevices: true,
+    optionalServices,
+  });
+}

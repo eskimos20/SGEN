@@ -11,6 +11,7 @@ import {
   Bike, 
   Calendar, 
   Dumbbell,
+  Zap,
   Search,
   Scan,
   Trophy,
@@ -127,6 +128,7 @@ const Layout = () => {
         ]
     : [
         { to: '/dashboard', icon: Home, label: 'Dashboard' },
+        { to: '/workout-mode', icon: Zap, label: 'Workout Mode' },
         ...(hasIntervalsConfig ? [{ to: '/statistics', icon: BarChart3, label: 'Statistics' }] : []),
         ...(hasIntervalsConfig ? [{ to: '/nutrition', icon: Utensils, label: 'Nutrition' }] : []),
         ...(hasIntervalsConfig ? [{ to: '/calendar', icon: Calendar, label: 'Calendar' }] : []),

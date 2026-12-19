@@ -1,0 +1,71 @@
+/**
+ * PairedDeviceStore — remembers devices the user chose to pair, and
+ * forgets on request. Persists per-user via the backend API with a
+ * localStorage write-through cache so the list is instant on load.
+ *
+ * Record shape:
+ *   { address, name, role, transport: 'webble'|'dircon', addedAt }
+ */
+
+const lsKey = (username) => `sgen.workoutmode.devices.${username}`;
+
+export class PairedDeviceStore {
+  /**
+   * @param {string} username current user (devices are per-account)
+   * @param {Object} api axios instance — may be null pre-auth
+   */
+  constructor(username, api) {
+    this.username = username;
+    this.api = api;
+    this.devices = this.#loadLocal();
+  }
+
+  #loadLocal() {
+    try {
+      return JSON.parse(localStorage.getItem(lsKey(this.username)) || '[]');
+    } catch (_) {
+      return [];
+    }
+  }
+
+  #saveLocal() {
+    localStorage.setItem(lsKey(this.username), JSON.stringify(this.devices));
+  }
+
+  /** Pull the server-side list and merge with local (server wins). */
+  async sync() {
+    if (!this.api) return;
+    try {
+      const res = await this.api.get('/workout/devices');
+      if (Array.isArray(res.data)) {
+        this.devices = res.data;
+        this.#saveLocal();
+      }
+    } catch (_) { /* offline — local list stands */ }
+  }
+
+  list() { return this.devices; }
+
+  find(address) { return this.devices.find((d) => d.address === address) || null; }
+
+  async remember(record) {
+    const existing = this.find(record.address);
+    if (existing) {
+      Object.assign(existing, record);
+    } else {
+      this.devices.push({ ...record, addedAt: Date.now() });
+    }
+    this.#saveLocal();
+    if (this.api) {
+      try { await this.api.post('/workout/devices', record); } catch (_) { /* stays local */ }
+    }
+  }
+
+  async forget(address) {
+    this.devices = this.devices.filter((d) => d.address !== address);
+    this.#saveLocal();
+    if (this.api) {
+      try { await this.api.delete(`/workout/devices/${encodeURIComponent(address)}`); } catch (_) { /* stays local */ }
+    }
+  }
+}

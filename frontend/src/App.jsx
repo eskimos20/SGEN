@@ -10,6 +10,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'));
 const AdminPanel = lazy(() => import('./pages/AdminPanel'));
 const Profile = lazy(() => import('./pages/Profile'));
 const Statistics = lazy(() => import('./pages/Statistics'));
+const WorkoutMode = lazy(() => import('./pages/WorkoutMode'));
 const Gear = lazy(() => import('./pages/Gear'));
 const Calendar = lazy(() => import('./pages/Calendar'));
 const WorkoutCreator = lazy(() => import('./pages/WorkoutCreator'));
@@ -80,6 +81,11 @@ const AppRoutes = () => {
         <Route path="profile" element={
           <ProtectedRoute userOnly>
             <Profile />
+          </ProtectedRoute>
+        } />
+        <Route path="workout-mode" element={
+          <ProtectedRoute userOnly>
+            <WorkoutMode />
           </ProtectedRoute>
         } />
         <Route path="statistics" element={
