@@ -45,7 +45,12 @@ export class WebBleLink extends BleLink {
     this.state = 'CONNECTING';
     this.emitState(this.state);
     try {
-      this.server = await this.#connectWithRetry();
+      // Reuse a live link — Chrome may report the device as still
+      // connected (e.g. after a detached session) and gatt.connect()
+      // would throw even though the link is fine.
+      this.server = this.device.gatt?.connected
+        ? this.device.gatt
+        : await this.#connectWithRetry();
       // Enumerate services up front — drivers query serviceUuids() to
       // pick their protocol, so discovery must complete first.
       const svcs = await this.server.getPrimaryServices();
@@ -67,19 +72,22 @@ export class WebBleLink extends BleLink {
 
   /**
    * Chrome's "device is no longer in range" is notoriously misleading
-   * — it usually means the device is busy (connected to Zwift, a
-   * phone, another tab) or a transient OS stack hiccup, so we retry
-   * a few times with a GATT reset between attempts before giving up.
+   * — it usually means the device is busy. A BLE peripheral accepts a
+   * single central, so when the previous session ended abruptly (tab
+   * closed, another app held it) the trainer keeps the stale link
+   * until its supervision timeout fires (typically 10-30s). Retrying
+   * for ~20s with a GATT reset between attempts rides out that window.
    */
   async #connectWithRetry() {
     let lastErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    const waitsMs = [600, 1000, 1600, 2400, 3200, 4000, 4000];
+    for (let attempt = 0; attempt < waitsMs.length + 1; attempt++) {
       try {
         return await this.device.gatt.connect();
       } catch (e) {
         lastErr = e;
         try { this.device.gatt.disconnect(); } catch (_) { /* clear stale state */ }
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        if (attempt < waitsMs.length) await new Promise((r) => setTimeout(r, waitsMs[attempt]));
       }
     }
     throw lastErr;

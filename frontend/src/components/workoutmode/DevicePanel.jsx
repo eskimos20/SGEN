@@ -289,13 +289,6 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
               {scanning ? 'Pick a device…' : 'Scan for devices'}
             </button>
           )}
-          {!inlineScan && bleOk && (
-            <p className="mt-2 text-[11px] text-gray-400">
-              Enable{' '}
-              <code className="bg-gray-100 px-1 rounded">chrome://flags/#enable-experimental-web-platform-features</code>{' '}
-              for inline scanning and silent reconnect
-            </p>
-          )}
         </div>
       </div>
 

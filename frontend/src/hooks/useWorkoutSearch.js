@@ -236,6 +236,7 @@ export const useWorkoutSearch = () => {
     toggleSearchCategory,
     handleSearchWorkouts,
     handleSortChange,
-    handleDeleteWorkout
+    handleDeleteWorkout,
+    athleteProfile
   };
 };

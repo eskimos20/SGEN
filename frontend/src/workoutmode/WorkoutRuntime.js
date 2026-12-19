@@ -21,11 +21,16 @@ let runtime = null;
 export function getWorkoutRuntime(username, api) {
   if (!runtime) {
     const telemetry = new TelemetryStore();
-    runtime = {
-      telemetry,
-      hub: new DeviceHub(telemetry),
-      store: null,
-    };
+    const hub = new DeviceHub(telemetry);
+    runtime = { telemetry, hub, store: null };
+    // A closed tab orphans the GATT link — the peripheral keeps it
+    // until its supervision timeout (10-30s), blocking reconnects.
+    // Drop every link synchronously so the slot frees immediately.
+    window.addEventListener('pagehide', () => {
+      for (const d of hub.devices.values()) {
+        try { d.link.disconnect(); } catch (_) { /* link already down */ }
+      }
+    });
   }
   if (!runtime.store && username) {
     runtime.store = new PairedDeviceStore(username, api);
