@@ -400,6 +400,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
               key={e.id || i}
               workout={asWorkout(e, indoorFtp)}
               chartHeight="h-28"
+              expandedWorkoutId={`event-${e.id}`}
               onHover={() => {}}
               onLeave={() => {}}
               onView={() => onStart(e)}
