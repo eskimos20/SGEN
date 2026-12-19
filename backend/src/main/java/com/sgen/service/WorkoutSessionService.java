@@ -129,7 +129,9 @@ public class WorkoutSessionService {
             java.util.Map<String, Object> iv = new java.util.HashMap<>();
             iv.put("start_index", sIdx);
             iv.put("end_index", eIdx);
-            iv.put("type", seg.path("type").asText("WORK"));
+            // Intervals only accepts WORK/RECOVERY — anything else 400s.
+            String type = seg.path("type").asText("WORK");
+            iv.put("type", "RECOVERY".equals(type) ? "RECOVERY" : "WORK");
             String label = seg.path("label").asText("");
             if (!label.isBlank()) iv.put("label", label);
             intervals.add(iv);

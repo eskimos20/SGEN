@@ -94,7 +94,7 @@ export class SessionRecorder {
         startSec: s.startSec,
         endSec: s.endSec,
         label: s.label || '',
-        type: ((s.startPct + s.endPct) / 2) >= 76 ? 'WORK' : 'REST',
+        type: ((s.startPct + s.endPct) / 2) >= 76 ? 'WORK' : 'RECOVERY',
       })),
       samples: this.samples,
     };
