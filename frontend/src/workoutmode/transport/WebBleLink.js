@@ -45,7 +45,7 @@ export class WebBleLink extends BleLink {
     this.state = 'CONNECTING';
     this.emitState(this.state);
     try {
-      this.server = await this.device.gatt.connect();
+      this.server = await this.#connectWithRetry();
       // Enumerate services up front — drivers query serviceUuids() to
       // pick their protocol, so discovery must complete first.
       const svcs = await this.server.getPrimaryServices();
@@ -63,6 +63,26 @@ export class WebBleLink extends BleLink {
     try { this.device.gatt?.disconnect(); } catch (_) { /* already gone */ }
     this.state = 'DISCONNECTED';
     this.emitState(this.state);
+  }
+
+  /**
+   * Chrome's "device is no longer in range" is notoriously misleading
+   * — it usually means the device is busy (connected to Zwift, a
+   * phone, another tab) or a transient OS stack hiccup, so we retry
+   * a few times with a GATT reset between attempts before giving up.
+   */
+  async #connectWithRetry() {
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await this.device.gatt.connect();
+      } catch (e) {
+        lastErr = e;
+        try { this.device.gatt.disconnect(); } catch (_) { /* clear stale state */ }
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      }
+    }
+    throw lastErr;
   }
 
   async #service(uuid) {

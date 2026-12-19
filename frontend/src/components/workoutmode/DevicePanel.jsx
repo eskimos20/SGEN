@@ -39,6 +39,16 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
 
   const connectedAddrs = new Set(devices.map((d) => d.address));
 
+  /** Chrome's "no longer in range" almost always means the device is
+   *  busy — BLE devices accept only one central connection. */
+  const friendlyError = (e) => {
+    const msg = e?.message || '';
+    if (msg.includes('range') || e?.name === 'NetworkError') {
+      return 'Could not connect — the device may already be connected to another app (Zwift, Garmin Connect, a phone) or browser tab. Disconnect it there and try again.';
+    }
+    return msg || 'Connection failed';
+  };
+
   const attachBle = useCallback(async (device, manufacturerByte = null) => {
     setConnecting(device.id);
     setError(null);
@@ -53,7 +63,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
       });
       setPaired(store?.list() || []);
     } catch (e) {
-      setError(e.message || 'Connection failed');
+      setError(friendlyError(e));
       try { await link?.disconnect?.(); } catch (_) { /* link may be down */ }
     } finally {
       setConnecting(null);
