@@ -122,11 +122,6 @@ const WorkoutMode = () => {
     }
   }, [hub, telemetry, disposeSession]);
 
-  const beginRide = useCallback(async () => {
-    if (!session) return;
-    await session.start();
-  }, [session]);
-
   const endRide = useCallback(async () => {
     if (!session) return;
     await session.stop();
@@ -232,7 +227,6 @@ const WorkoutMode = () => {
           sessionState={sessionState}
           telemetry={telemetryState}
           trainerConnected={!!hub.trainer}
-          onStart={beginRide}
           onEnd={endRide}
           onPause={() => session?.pause()}
           onResume={() => session?.resume()}

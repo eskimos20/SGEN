@@ -9,10 +9,10 @@ const fmt = (s) => {
            : `${m}:${sec.toString().padStart(2, '0')}`;
 };
 
-const Tile = ({ label, value, unit, accent, sub }) => (
-  <div className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-center sm:shadow-sm">
+const Tile = ({ label, value, unit, accent, sub, valueStyle }) => (
+  <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-center sm:shadow-sm">
     <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">{label}</div>
-    <div className={`text-xl sm:text-2xl font-bold tabular-nums ${accent || 'text-gray-900'}`}>
+    <div className={`text-2xl sm:text-3xl font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
     {sub && <div className="text-[11px] text-gray-400 tabular-nums mt-0.5">{sub}</div>}
@@ -26,7 +26,7 @@ const Tile = ({ label, value, unit, accent, sub }) => (
  */
 const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
-  onStart, onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
+  onEnd, onPause, onResume, onResumeRide, onSkip, onBias,
   onSave, onExit, saving, savedResult,
 }) => {
   const stopped = sessionState.stopped;
@@ -134,47 +134,22 @@ const RideScreen = ({
         )}
       </div>
 
-      {/* Hero power readout — clamps to viewport height so the whole
-          ride screen fits without scrolling on smaller displays. */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-5">
-        <div className="text-center">
-          <div className="text-[10px] uppercase tracking-[0.2em] text-gray-400 font-medium mb-1">Power</div>
-          <div
-            className="text-[clamp(3.25rem,13vh,6rem)] font-bold tabular-nums leading-none transition-colors duration-300"
-            style={{ color: powerZone?.color || '#111827' }}
-          >
-            {telemetry.powerWatts ?? '—'}
-          </div>
-          <div className="mt-1.5 flex items-center justify-center gap-3 text-sm text-gray-500">
-            <span>watts</span>
-            {pct != null && <span className="tabular-nums">{pct}% FTP</span>}
-            {powerZone && (
-              <span
-                className="px-2 py-0.5 rounded-full text-xs font-semibold text-white"
-                style={{ backgroundColor: powerZone.color }}
-              >
-                {powerZone.zone}
-              </span>
-            )}
-            {(sessionState.biasWatts ?? 0) !== 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700 tabular-nums">
-                bias {sessionState.biasWatts > 0 ? '+' : ''}{sessionState.biasWatts} W
-              </span>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Auto-pause banner */}
-      {autoPaused && !ended && (
+      {/* Pedal hint / auto-pause banner — also shown before the first
+          pedal stroke while the armed session waits to auto-start. */}
+      {(autoPaused || (session && !sessionState.started)) && !ended && (
         <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-center text-sm font-medium text-blue-700">
           {elapsed === 0 ? 'Start pedaling to begin the workout' : 'Paused — pedal to continue'}
         </div>
       )}
 
-      {/* Telemetry tiles */}
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-        <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600" />
+      {/* Telemetry tiles — Power lives here in its zone color, with
+          %FTP + zone as the subline (was a separate hero block). */}
+      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 sm:gap-3">
+        <Tile label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"
+          valueStyle={powerZone ? { color: powerZone.color } : undefined}
+          sub={pct != null ? `${pct}% FTP${powerZone ? ` · ${powerZone.zone}` : ''}` : null} />
+        <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
+          sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
         <Tile label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
         <Tile label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
         <Tile label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
@@ -182,23 +157,15 @@ const RideScreen = ({
         <Tile label="Avg HR" value={telemetry.avgHeartRate} unit="bpm" />
       </div>
 
-      {/* Controls */}
+      {/* Controls — hidden pre-start: pedaling auto-starts the ride,
+          so there's nothing to press until the clock is running. */}
+      {(running || paused || ended || !trainerConnected) && (
       <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
         {!trainerConnected && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4 text-amber-800 text-sm text-center">
             No trainer connected — preview only. Go back and connect a trainer to ride.
           </div>
         )}
-
-        {!session || (!running && !paused && !ended) ? (
-          <button
-            onClick={onStart}
-            disabled={!session || !trainerConnected}
-            className="w-full py-3 bg-green-600 hover:bg-green-500 disabled:bg-gray-200 disabled:text-gray-400 text-white rounded-2xl text-lg font-bold flex items-center justify-center gap-3 transition shadow-sm"
-          >
-            <Play size={24} /> Start Workout
-          </button>
-        ) : null}
 
         {(running || paused) && (
           <div className="flex items-center justify-center gap-2 sm:gap-3">
@@ -362,6 +329,7 @@ const RideScreen = ({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };
