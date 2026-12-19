@@ -122,14 +122,44 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
     }
   }, [connectedAddrs, connecting, store, attachBle]);
 
-  // On mount, try to bring remembered devices back automatically.
+  // On mount (and once the store exists), bring remembered devices
+  // back automatically.
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       await store?.sync();
+      if (cancelled) return;
       setPaired(store?.list() || []);
       await reconnectGranted();
     })();
-  }, []); // eslint-disable-line
+    return () => { cancelled = true; };
+  }, [store]); // eslint-disable-line
+
+  /**
+   * Connect a remembered device — silently via the grant list when
+   * possible; if the grant is gone (or getDevices is unsupported),
+   * a name-filtered picker narrows the choice to this device.
+   */
+  const connectRemembered = useCallback(async (rec) => {
+    setConnecting(rec.address);
+    setError(null);
+    try {
+      const granted = await grantedDevices();
+      const dev = granted.find((g) => g.id === rec.address);
+      if (dev) {
+        await attachBle(dev);
+        return;
+      }
+      // Name filter narrows the picker when the device has one.
+      const filters = rec.name && rec.name !== 'Unknown' ? [{ name: rec.name }] : null;
+      const device = await requestDevice(OPTIONAL_SERVICES, filters);
+      if (device) await attachBle(device);
+    } catch (e) {
+      if (e.name !== 'NotFoundError') setError(e.message || 'Connection failed');
+    } finally {
+      setConnecting(null);
+    }
+  }, [attachBle]);
 
   const detach = useCallback(async (address) => {
     await hub.detach(address);
@@ -174,7 +204,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
           <>
             {!busy && (
               <button
-                onClick={reconnectGranted}
+                onClick={() => connectRemembered(d)}
                 className="px-3 py-1.5 text-sm font-medium text-primary-600 hover:bg-primary-50 rounded-lg transition"
               >
                 Connect
@@ -246,6 +276,13 @@ const DevicePanel = ({ hub, store, riderWeightKg, onContinue }) => {
           <p className="mt-2 text-xs text-gray-400">
             Trainer, Zwift Click/Play, heart-rate strap — add each one with a scan
           </p>
+          {!inlineScan && bleOk && (
+            <p className="mt-1 text-xs text-gray-400">
+              Devices can also appear inline here — enable{' '}
+              <code className="bg-gray-100 px-1 rounded">chrome://flags/#enable-experimental-web-platform-features</code>{' '}
+              and reload to skip the browser picker.
+            </p>
+          )}
         </div>
       </div>
 

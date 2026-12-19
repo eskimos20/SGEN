@@ -150,14 +150,14 @@ export async function grantedDevices() {
 
 /**
  * Interactive picker — must be called from a user gesture.
- * acceptAllDevices + the full optionalServices list keeps one grant
- * covering trainer, controllers and sensors alike.
+ * With no `filters` the picker lists every device; a name filter
+ * narrows it to a remembered device being reconnected.
  */
-export async function requestDevice(optionalServices) {
-  return navigator.bluetooth.requestDevice({
-    acceptAllDevices: true,
-    optionalServices,
-  });
+export async function requestDevice(optionalServices, filters = null) {
+  const opts = { optionalServices };
+  if (filters?.length) opts.filters = filters;
+  else opts.acceptAllDevices = true;
+  return navigator.bluetooth.requestDevice(opts);
 }
 
 /** Chrome supports inline scanning without the native picker. */
