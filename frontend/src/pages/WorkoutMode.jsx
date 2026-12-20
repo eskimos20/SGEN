@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
 import { getCalendarDisplayRange } from '../utils/calendarUtils';
@@ -20,6 +21,13 @@ import RideScreen from '../components/workoutmode/RideScreen';
  * The device layer is a module singleton (getWorkoutRuntime) so BLE
  * links stay attached — and stay visible — across route changes.
  */
+
+// The immersive full-screen player is a mobile experience only —
+// desktop web keeps the normal layout while riding. Matches touch
+// devices (any orientation, including landscape phones) and narrow
+// viewports; the native app always counts as mobile.
+const MOBILE_PLAYER_QUERY = '(pointer: coarse), (max-width: 767px)';
+
 const WorkoutMode = () => {
   const { user } = useAuth();
   const { calendarEvents, fetchCalendarData } = useCalendar();
@@ -202,13 +210,22 @@ const WorkoutMode = () => {
   ];
   const stepIndex = steps.findIndex((s) => s.id === phase);
 
-  // Immersive player: while the clock is actually running the ride
-  // takes over the whole viewport — app menus and page chrome hide
-  // behind a full-screen overlay so the graph and tiles get maximum
-  // space. Any pause (manual or auto-pause from coasting) drops back
-  // to the normal layout; pedaling again restores it.
+  // Immersive player (mobile/native only): while the clock is actually
+  // running the ride takes over the whole viewport — app menus and page
+  // chrome hide behind a full-screen overlay so the graph and tiles get
+  // maximum space. Any pause (manual or auto-pause from coasting) drops
+  // back to the normal layout; pedaling again restores it.
+  const [mobileView, setMobileView] = useState(() =>
+    Capacitor.isNativePlatform() || window.matchMedia(MOBILE_PLAYER_QUERY).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(MOBILE_PLAYER_QUERY);
+    const update = () => setMobileView(Capacitor.isNativePlatform() || mq.matches);
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
   const sessionEnded = sessionState.stopped || sessionState.finished;
-  const immersive = phase === 'ride' && !!session && !!sessionState.started
+  const immersive = mobileView && phase === 'ride' && !!session && !!sessionState.started
     && !sessionState.paused && !sessionState.autoPaused && !sessionEnded;
 
   return (
