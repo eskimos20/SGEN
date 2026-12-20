@@ -39,7 +39,7 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, biasWatts = 0, fill = false })
   }), [segments, total, scale, elapsedSec, biasPct]);
 
   return (
-    <div className={`relative w-full ${fill ? 'h-full min-h-0' : 'h-[clamp(7.5rem,22vh,14rem)]'} bg-gray-50 rounded-xl overflow-hidden border border-gray-200`}>
+    <div className={`relative w-full ${fill ? 'h-full min-h-0 rounded-none' : 'h-[clamp(7.5rem,22vh,14rem)] rounded-xl'} bg-gray-50 overflow-hidden border border-gray-200`}>
       {/* Bars */}
       <div className="absolute inset-x-3 top-3 bottom-7">
         {bars.map(({ i, left, width, hTop, color, active, done, clip }) => (

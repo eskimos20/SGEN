@@ -10,7 +10,7 @@ const fmt = (s) => {
 };
 
 const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
-  <div className={`bg-white border border-gray-200 rounded-xl text-center sm:shadow-sm ${compact ? 'px-2 py-1.5 flex flex-col justify-center' : 'px-3 py-3'}`}>
+  <div className={`bg-white border border-gray-200 text-center sm:shadow-sm ${compact ? 'rounded-none px-2 py-1.5 flex flex-col justify-center' : 'rounded-xl px-3 py-3'}`}>
     <div className={`uppercase tracking-wider text-gray-400 font-medium ${compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px] mb-0.5'}`}>{label}</div>
     <div className={`${compact ? 'text-xl' : 'text-2xl sm:text-3xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
@@ -22,7 +22,7 @@ const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
 /** TrainingPeaks-style hero metric — huge current value with the
  *  ride avg/max as a small line beneath. Immersive mode only. */
 const HeroTile = ({ icon: Icon, label, value, unit, avg, max, accent, valueStyle, big }) => (
-  <div className="bg-white border border-gray-200 rounded-xl text-center px-2 py-1.5 flex flex-col justify-center">
+  <div className="bg-white border border-gray-200 text-center px-2 py-1.5 flex flex-col justify-center">
     <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium flex items-center justify-center gap-1">
       <Icon size={11} className={accent || 'text-gray-400'} /> {label}
     </div>
@@ -92,12 +92,12 @@ const RideScreen = ({
 
   return (
     <div
-      className={immersive ? 'h-full flex flex-col gap-2 p-2' : 'space-y-3 sm:space-y-4'}
+      className={immersive ? 'h-full flex flex-col gap-1.5 p-1' : 'space-y-3 sm:space-y-4'}
       style={immersive ? {
-        // Android gesture nav sits on the screen edge in landscape —
-        // keep content clear of it.
-        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
-        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+        // Edge-to-edge: minimal margins; Android gesture nav still
+        // sits on the screen edge in landscape — keep clear of it.
+        paddingLeft: 'max(0.25rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.25rem, env(safe-area-inset-right))',
       } : undefined}
     >
       {/* Header — hidden in immersive mode: elapsed + ride status
@@ -148,7 +148,7 @@ const RideScreen = ({
           </div>
           {/* Current-interval card — landscape only; the segment strip
               under the graph carries this info in portrait. */}
-          <div className="hidden landscape:flex w-60 flex-col justify-center bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm gap-0.5">
+          <div className="hidden landscape:flex w-60 flex-col justify-center bg-white border border-gray-200 px-3 py-1.5 shadow-sm gap-0.5">
             <div className="flex items-center justify-between">
               <span className="text-[9px] uppercase tracking-wider text-gray-400 font-medium">Current Interval</span>
               <span className="text-xs font-semibold" style={{ color: segZone?.color || '#3b82f6' }}>
@@ -184,7 +184,7 @@ const RideScreen = ({
       {/* Segment list — landscape only, TrainingPeaks-style step
           column with the live step highlighted. */}
       {immersive && (
-        <aside className="hidden landscape:flex w-36 flex-col bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+        <aside className="hidden landscape:flex w-36 flex-col bg-white border border-gray-200 shadow-sm overflow-hidden">
           <div className="px-2 py-1.5 text-[9px] uppercase tracking-wider text-gray-400 font-medium border-b border-gray-100 flex justify-between flex-shrink-0">
             <span>Workout</span>
             <span className="tabular-nums">{segIdx >= 0 ? `${segIdx + 1}/` : ''}{segments.length}</span>
@@ -219,7 +219,7 @@ const RideScreen = ({
 
       {/* Workout graph — portrait gets a fixed share of the height so
           it can't swallow the tiles; landscape it fills the column. */}
-      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'h-[32%] landscape:h-auto landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
+      <div className={`bg-white sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'rounded-none h-[32%] landscape:h-auto landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'rounded-xl p-3 sm:p-4'}`}>
         <div className={immersive ? 'flex-1 min-h-0' : undefined}>
           <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
         </div>
@@ -230,7 +230,7 @@ const RideScreen = ({
         {sessionState.started && segIdx >= 0 && (
           <div
             key={`flash-${segIdx}`}
-            className="absolute inset-0 rounded-xl pointer-events-none z-10"
+            className="absolute inset-0 pointer-events-none z-10"
             style={{ backgroundColor: segZone?.color || '#3b82f6', animation: 'seg-flash 1.4s ease-out forwards' }}
           />
         )}
@@ -325,7 +325,7 @@ const RideScreen = ({
       {/* Controls — hidden pre-start: pedaling auto-starts the ride,
           so there's nothing to press until the clock is running. */}
       {(running || paused || ended || !trainerConnected) && (
-      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 flex-shrink-0 ${immersive ? 'p-2' : 'p-3 sm:p-4'}`}>
+      <div className={`bg-white sm:shadow-sm border border-gray-200 flex-shrink-0 ${immersive ? 'rounded-none p-1.5' : 'rounded-xl p-3 sm:p-4'}`}>
         {!trainerConnected && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4 text-amber-800 text-sm text-center">
             No trainer connected — preview only. Go back and connect a trainer to ride.
