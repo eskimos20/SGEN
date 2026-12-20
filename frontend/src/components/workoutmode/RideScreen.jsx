@@ -152,10 +152,12 @@ const RideScreen = ({
 
       {/* Wide row: workout segment list + graph side by side — on
           desktop (sm+) and landscape phones alike. `contents` keeps
-          the wrapper transparent on narrow portrait screens. */}
+          the wrapper transparent on narrow portrait screens. The row
+          has a fixed height on sm+ so list and graph match exactly
+          and the list scrolls internally. */}
       <div className={immersive
         ? 'contents sm:flex sm:gap-1.5 landscape:flex-1 landscape:min-h-0'
-        : 'contents sm:flex sm:gap-4'}>
+        : 'contents sm:flex sm:gap-4 sm:h-[26rem]'}>
       {/* Segment list — TrainingPeaks-style step column with the
           live step highlighted; hidden on narrow portrait widths. */}
       {(
@@ -165,21 +167,24 @@ const RideScreen = ({
             <span className="tabular-nums">{segIdx >= 0 ? `${segIdx + 1}/` : ''}{segments.length}</span>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto">
-            {segments.map((s, i) => {
+            {/* Window of 15 steps starting at the active one — the
+                list "follows" the ride without ever scrolling the
+                page, and done steps fall off the top. */}
+            {segments.slice(Math.max(0, segIdx), Math.max(0, segIdx) + 15).map((s, j) => {
+              const i = Math.max(0, segIdx) + j;
               const mid = (s.startPct + s.endPct) / 2;
               const { color } = zoneColor(mid);
-              const done = i < segIdx;
               const active = i === segIdx;
               return (
                 <div
                   key={i}
                   className={`flex items-center gap-1.5 px-2 py-1.5 border-l-[3px] text-xs ${
-                    active ? 'bg-gray-50 font-semibold' : done ? 'opacity-40' : ''
+                    active ? 'bg-gray-50 font-semibold' : ''
                   }`}
                   style={{ borderLeftColor: color }}
                 >
                   <span className="tabular-nums text-gray-400 w-9 flex-shrink-0">{fmt(s.duration)}</span>
-                  <span className="truncate flex-1" style={{ color: active || !done ? color : '#9ca3af' }}>{segLabel(s)}</span>
+                  <span className="truncate flex-1" style={{ color }}>{segLabel(s)}</span>
                   <span className="tabular-nums text-gray-600 flex-shrink-0">{segWatts(s, i)}w</span>
                 </div>
               );
@@ -194,8 +199,8 @@ const RideScreen = ({
 
       {/* Workout graph — portrait gets a fixed share of the height so
           it can't swallow the tiles; landscape it fills the column. */}
-      <div className={`bg-white sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'rounded-none flex-1 min-h-0 landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'rounded-xl p-3 sm:p-4 sm:flex-1 min-w-0'}`}>
-        <div className={immersive ? 'flex-1 min-h-0' : undefined}>
+      <div className={`bg-white sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'rounded-none flex-1 min-h-0 landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'rounded-xl p-3 sm:p-4 sm:flex-1 min-w-0 sm:flex sm:flex-col'}`}>
+        <div className={immersive ? 'flex-1 min-h-0' : 'sm:flex-1 sm:min-h-0'}>
           <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
         </div>
 
