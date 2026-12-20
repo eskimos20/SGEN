@@ -16,7 +16,8 @@ import java.util.Map;
  * Workout Mode REST endpoints:
  *   GET    /api/workout/devices           — paired device roster
  *   POST   /api/workout/devices           — remember a device
- *   DELETE /api/workout/devices/{address} — forget
+ *   DELETE /api/workout/devices?address=… — forget (query param:
+ *        device.id can contain '/', which Tomcat rejects in a path)
  *   POST   /api/workout/sessions          — upload a finished ride
  */
 @RestController
@@ -43,8 +44,8 @@ public class WorkoutModeController {
         return ResponseEntity.ok(workoutSessionService.remember(userId(auth), body));
     }
 
-    @DeleteMapping("/devices/{address}")
-    public ResponseEntity<?> forget(Authentication auth, @PathVariable String address) {
+    @DeleteMapping("/devices")
+    public ResponseEntity<?> forget(Authentication auth, @RequestParam String address) {
         workoutSessionService.forget(userId(auth), address);
         return ResponseEntity.ok(Map.of("ok", true));
     }

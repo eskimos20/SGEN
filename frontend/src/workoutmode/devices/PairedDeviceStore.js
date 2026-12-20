@@ -60,7 +60,9 @@ export class PairedDeviceStore {
             if (!dup) continue;
             this.devices = this.devices.filter((d) => d !== s);
             try {
-              await this.api.delete(`/workout/devices/${encodeURIComponent(s.address)}`);
+              // Query param, not path — device.id can contain '/',
+              // which Tomcat rejects in an encoded path segment.
+              await this.api.delete('/workout/devices', { params: { address: s.address } });
             } catch (_) { /* stays until the next sync retries */ }
           }
         }
@@ -109,7 +111,7 @@ export class PairedDeviceStore {
     this.#saveLocal();
     if (this.api) {
       for (const d of doomed) {
-        try { await this.api.delete(`/workout/devices/${encodeURIComponent(d.address)}`); } catch (_) { /* stays until next sync */ }
+        try { await this.api.delete('/workout/devices', { params: { address: d.address } }); } catch (_) { /* stays until next sync */ }
       }
     }
     return doomed.map((d) => d.address);
