@@ -356,6 +356,14 @@ const RideScreen = ({
             <button onClick={onEnd} className="p-2.5 sm:p-3 bg-red-100 hover:bg-red-200 text-red-600 rounded-xl transition" title="End ride">
               <Square size={22} />
             </button>
+            {/* Bias readout — the only place ±W from the Click or the
+                buttons shows up in immersive mode now that the
+                interval card is gone. */}
+            {(sessionState.biasWatts ?? 0) !== 0 && (
+              <span className="text-xs sm:text-sm font-semibold text-primary-600 tabular-nums">
+                ({sessionState.biasWatts > 0 ? '+' : ''}{sessionState.biasWatts} W)
+              </span>
+            )}
           </div>
         )}
 
