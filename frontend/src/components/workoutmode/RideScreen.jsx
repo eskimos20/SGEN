@@ -322,9 +322,10 @@ const RideScreen = ({
         <Tile compact={immersive} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
       </div>
 
-      {/* Controls — hidden pre-start: pedaling auto-starts the ride,
-          so there's nothing to press until the clock is running. */}
-      {(running || paused || ended || !trainerConnected) && (
+      {/* Controls — always pinned at the bottom while a session
+          exists (pre-start included), plus the preview banner and the
+          end-of-ride save form. */}
+      {(session || ended || !trainerConnected) && (
       <div className={`bg-white sm:shadow-sm border border-gray-200 flex-shrink-0 ${immersive ? 'rounded-none p-1.5' : 'rounded-xl p-3 sm:p-4'}`}>
         {!trainerConnected && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4 text-amber-800 text-sm text-center">
@@ -332,7 +333,7 @@ const RideScreen = ({
           </div>
         )}
 
-        {(running || paused) && (
+        {session && !ended && (
           <div className="flex items-center justify-center gap-2 sm:gap-3">
             <button
               onPointerDown={() => startBias(-1)}
@@ -344,13 +345,13 @@ const RideScreen = ({
             >
               <Minus size={20} /><span className="text-[10px] font-medium mt-0.5">1 W</span>
             </button>
-            {running ? (
-              <button onClick={onPause} className="p-3 sm:p-4 bg-amber-500 hover:bg-amber-400 text-white rounded-2xl transition shadow-sm" title="Pause">
-                <Pause size={28} />
-              </button>
-            ) : (
+            {(paused || autoPaused) ? (
               <button onClick={onResume} className="p-3 sm:p-4 bg-green-600 hover:bg-green-500 text-white rounded-2xl transition shadow-sm" title="Resume">
                 <Play size={28} />
+              </button>
+            ) : (
+              <button onClick={onPause} className="p-3 sm:p-4 bg-amber-500 hover:bg-amber-400 text-white rounded-2xl transition shadow-sm" title="Pause">
+                <Pause size={28} />
               </button>
             )}
             <button
