@@ -9,13 +9,13 @@ const fmt = (s) => {
            : `${m}:${sec.toString().padStart(2, '0')}`;
 };
 
-const Tile = ({ label, value, unit, accent, sub, valueStyle }) => (
-  <div className="bg-white border border-gray-200 rounded-xl px-3 py-3 text-center sm:shadow-sm">
-    <div className="text-[10px] sm:text-[11px] uppercase tracking-wider text-gray-400 font-medium mb-0.5">{label}</div>
-    <div className={`text-2xl sm:text-3xl font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
+const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
+  <div className={`bg-white border border-gray-200 rounded-xl text-center sm:shadow-sm ${compact ? 'px-2 py-1.5' : 'px-3 py-3'}`}>
+    <div className={`uppercase tracking-wider text-gray-400 font-medium ${compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px] mb-0.5'}`}>{label}</div>
+    <div className={`${compact ? 'text-lg' : 'text-2xl sm:text-3xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
-    {sub && <div className="text-[11px] text-gray-400 tabular-nums mt-0.5">{sub}</div>}
+    {sub && <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-gray-400 tabular-nums mt-0.5`}>{sub}</div>}
   </div>
 );
 
@@ -28,6 +28,7 @@ const RideScreen = ({
   workout, session, sessionState, telemetry, trainerConnected,
   onEnd, onPause, onResume, onSkip, onBias,
   onSave, onExit, saving, savedResult,
+  immersive = false,
 }) => {
   const stopped = sessionState.stopped;
   const finished = sessionState.finished;
@@ -71,19 +72,19 @@ const RideScreen = ({
   const elapsed = sessionState.elapsedSec || 0;
 
   return (
-    <div className="space-y-3 sm:space-y-4">
+    <div className={immersive ? 'h-full flex flex-col gap-2 p-2' : 'space-y-3 sm:space-y-4'}>
       {/* Header */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 px-4 py-2 sm:px-6 sm:py-3 flex items-center justify-between">
+      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 flex items-center justify-between flex-shrink-0 ${immersive ? 'px-3 py-1.5' : 'px-4 py-2 sm:px-6 sm:py-3'}`}>
         <div className="min-w-0">
-          <h2 className="text-base sm:text-lg font-semibold text-gray-900 truncate">{workout.name}</h2>
-          <div className="text-xs sm:text-sm text-gray-500">
+          <h2 className={`${immersive ? 'text-sm' : 'text-base sm:text-lg'} font-semibold text-gray-900 truncate`}>{workout.name}</h2>
+          <div className={`${immersive ? 'text-[11px]' : 'text-xs sm:text-sm'} text-gray-500`}>
             FTP {workout.ftp} W · {fmt(workout.timeline.totalSec)} · {segments.length} segments
           </div>
         </div>
         <div className="flex items-center gap-3">
           {session && !finished && (
             <div className="text-right">
-              <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">
+              <div className={`${immersive ? 'text-lg' : 'text-xl sm:text-2xl'} font-bold tabular-nums text-gray-900`}>
                 {!sessionState.started ? (
                   <span className="text-sm sm:text-base font-semibold text-red-600 animate-pulse">Start Pedaling – </span>
                 ) : (paused || autoPaused) && (
@@ -100,9 +101,12 @@ const RideScreen = ({
         </div>
       </div>
 
-      {/* Workout graph */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4 relative overflow-hidden">
-        <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} />
+      {/* Workout graph — flexes to fill leftover height in immersive
+          mode so everything fits the viewport without scrolling. */}
+      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'flex-1 min-h-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
+        <div className={immersive ? 'flex-1 min-h-0' : undefined}>
+          <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
+        </div>
 
         {/* Segment-change flash — keyed on the segment index so it
             remounts (and re-fires its pulse animation) on every
@@ -117,7 +121,7 @@ const RideScreen = ({
 
         {/* Segment progress strip */}
         {seg && (
-          <div className="mt-3">
+          <div className={`${immersive ? 'mt-2' : 'mt-3'} flex-shrink-0`}>
             <div className="flex items-center justify-between mb-1.5">
               <div className="min-w-0">
                 <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium">
@@ -129,7 +133,7 @@ const RideScreen = ({
                 </div>
               </div>
               <div className="text-right flex-shrink-0">
-                <div className="text-xl sm:text-2xl font-bold tabular-nums text-gray-900">{fmt(Math.max(0, Math.ceil((sessionState.segmentRemainingSec ?? 0) - 0.001)))}</div>
+                <div className={`${immersive ? 'text-lg' : 'text-xl sm:text-2xl'} font-bold tabular-nums text-gray-900`}>{fmt(Math.max(0, Math.ceil((sessionState.segmentRemainingSec ?? 0) - 0.001)))}</div>
                 <div className="text-[10px] uppercase tracking-wider text-gray-400">remaining</div>
               </div>
             </div>
@@ -154,25 +158,28 @@ const RideScreen = ({
 
 
       {/* Telemetry tiles — Power lives here in its zone color, with
-          %FTP + zone as the subline (was a separate hero block). */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3">
-        <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
+          %FTP + zone as the subline (was a separate hero block).
+          Immersive: 4×2 portrait / 8×1 landscape, compact height. */}
+      <div className={immersive
+        ? 'grid grid-cols-4 landscape:grid-cols-8 gap-1.5 flex-shrink-0'
+        : 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3'}>
+        <Tile compact={immersive} label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
           sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
-        <Tile label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"
+        <Tile compact={immersive} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"
           valueStyle={powerZone ? { color: powerZone.color } : undefined}
           sub={pct != null ? `${pct}% FTP${powerZone ? ` · ${powerZone.zone}` : ''}` : null} />
-        <Tile label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
-        <Tile label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
-        <Tile label="Avg Heart Rate" value={telemetry.avgHeartRate} unit="bpm" />
-        <Tile label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
-        <Tile label="Avg Cadence" value={telemetry.avgCadenceRpm} unit="rpm" />
-        <Tile label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
+        <Tile compact={immersive} label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
+        <Tile compact={immersive} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
+        <Tile compact={immersive} label="Avg Heart Rate" value={telemetry.avgHeartRate} unit="bpm" />
+        <Tile compact={immersive} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
+        <Tile compact={immersive} label="Avg Cadence" value={telemetry.avgCadenceRpm} unit="rpm" />
+        <Tile compact={immersive} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
       </div>
 
       {/* Controls — hidden pre-start: pedaling auto-starts the ride,
           so there's nothing to press until the clock is running. */}
       {(running || paused || ended || !trainerConnected) && (
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
+      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 flex-shrink-0 ${immersive ? 'p-2' : 'p-3 sm:p-4'}`}>
         {!trainerConnected && (
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mb-4 text-amber-800 text-sm text-center">
             No trainer connected — preview only. Go back and connect a trainer to ride.
