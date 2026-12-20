@@ -95,11 +95,23 @@ export class PairedDeviceStore {
     }
   }
 
-  async forget(address) {
-    this.devices = this.devices.filter((d) => d.address !== address);
+  /** Forget a remembered device — the row AND any stale duplicates
+   *  under other addresses for the same name (Chrome re-mints
+   *  device.id). Returns the addresses that were removed so the
+   *  caller can revoke the matching browser grants. */
+  async forget(rec) {
+    const address = typeof rec === 'string' ? rec : rec.address;
+    const name = typeof rec === 'object' ? rec.name : null;
+    const doomed = this.devices.filter((d) =>
+      d.address === address || (name && name !== 'Unknown' && d.name === name));
+    const doomedSet = new Set(doomed);
+    this.devices = this.devices.filter((d) => !doomedSet.has(d));
     this.#saveLocal();
     if (this.api) {
-      try { await this.api.delete(`/workout/devices/${encodeURIComponent(address)}`); } catch (_) { /* stays local */ }
+      for (const d of doomed) {
+        try { await this.api.delete(`/workout/devices/${encodeURIComponent(d.address)}`); } catch (_) { /* stays until next sync */ }
+      }
     }
+    return doomed.map((d) => d.address);
   }
 }

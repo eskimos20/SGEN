@@ -49,3 +49,14 @@ select {
     @apply shadow-none p-1 sm:p-3;
   }
 }
+
+/* Segment-change flash — two quick pulses of the incoming zone color
+   over the player card, then fades out. Re-triggered by remounting
+   the overlay (key = segment index). */
+@keyframes seg-flash {
+  0%   { opacity: 0.45; }
+  30%  { opacity: 0.08; }
+  55%  { opacity: 0.3; }
+  80%  { opacity: 0.08; }
+  100% { opacity: 0; }
+}

@@ -1,3 +1,5 @@
+import { countdownBeep, goBeep } from '../audio';
+
 /**
  * ErgSession — the workout player engine (TrainerRoad-style).
  *
@@ -40,6 +42,8 @@ export class ErgSession extends EventTarget {
     this.startedAt = null;
     this.started = false;
     this.stopped = false;   // user ended early — resumable + savable
+    this.lastWarnSec = -1;  // last countdown second already beeped
+    this.lastSegIdx = -1;   // last segment index the 'go' beep fired for
   }
 
   /** Begin the workout — claims control if not already held. The
@@ -248,6 +252,23 @@ export class ErgSession extends EventTarget {
       this.autoPaused = !this.#isMoving();
     }
     const elapsedFloat = this.#elapsedFloat();
+
+    // Interval countdown: a tick at 3 s / 2 s / 1 s remaining, then a
+    // brighter 'go' tone on the segment change itself. Evaluated at
+    // emit rate (~4 Hz) so each beep lands on its second.
+    const runningNow = this.timer != null && this.started
+      && !this.paused && !this.stopped && !this.finished && !this.autoPaused;
+    if (runningNow && hit) {
+      const warn = Math.ceil(hit.segment.endSec - elapsedFloat - 0.05);
+      if (warn >= 1 && warn <= 3 && warn !== this.lastWarnSec) {
+        this.lastWarnSec = warn;
+        countdownBeep();
+      }
+      if (hit.index !== this.lastSegIdx) {
+        this.lastSegIdx = hit.index;
+        goBeep();
+      }
+    }
     this.dispatchEvent(new CustomEvent('state', {
       detail: {
         elapsedSec: this.elapsedSec,

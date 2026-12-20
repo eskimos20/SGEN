@@ -101,8 +101,19 @@ const RideScreen = ({
       </div>
 
       {/* Workout graph */}
-      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4">
+      <div className="bg-white rounded-xl sm:shadow-sm border border-gray-200 p-3 sm:p-4 relative overflow-hidden">
         <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} />
+
+        {/* Segment-change flash — keyed on the segment index so it
+            remounts (and re-fires its pulse animation) on every
+            transition, tinted with the incoming segment's zone color. */}
+        {sessionState.started && segIdx >= 0 && (
+          <div
+            key={`flash-${segIdx}`}
+            className="absolute inset-0 rounded-xl pointer-events-none z-10"
+            style={{ backgroundColor: segZone?.color || '#3b82f6', animation: 'seg-flash 1.4s ease-out forwards' }}
+          />
+        )}
 
         {/* Segment progress strip */}
         {seg && (

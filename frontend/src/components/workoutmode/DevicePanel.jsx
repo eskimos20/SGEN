@@ -61,7 +61,7 @@ const DeviceRow = ({ d, connected, showConnect, busy, onConnect, onForget }) => 
           <span className="flex items-center gap-1.5 text-xs font-medium text-green-700 bg-green-100 px-2.5 py-1 rounded-full">
             <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse" /> Connected
           </span>
-          <button onClick={() => onForget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect & forget">
+          <button onClick={() => onForget(d)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Disconnect & forget">
             <Trash2 size={16} />
           </button>
         </>
@@ -75,7 +75,7 @@ const DeviceRow = ({ d, connected, showConnect, busy, onConnect, onForget }) => 
               Connect
             </button>
           )}
-          <button onClick={() => onForget(d.address)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Forget">
+          <button onClick={() => onForget(d)} className="p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition" title="Forget">
             <Trash2 size={16} />
           </button>
         </>
@@ -256,16 +256,22 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     await hub.detach(address);
   }, [hub]);
 
-  const forget = useCallback(async (address) => {
-    await detach(address);
-    await store?.forget(address);
-    // Also revoke the browser-side grant — without this the native
-    // device chooser keeps tagging the device as "Paired" forever.
+  const forget = useCallback(async (row) => {
+    await detach(row.address);
+    const forgotten = await store?.forget(row) || [row.address];
+    // Revoke the browser-side grant for every device matching this
+    // row — Chrome re-mints device.id between sessions so there can
+    // be several grants under different ids for the same physical
+    // device. Without this the native chooser keeps tagging the
+    // device as "Paired" and auto-connect can resurrect it.
     try {
-      const dev = cachedDevice(address)
-        || (await grantedDevices()).find((g) => g.id === address);
-      await dev?.forget?.();
-    } catch (_) { /* BluetoothDevice.forget() unsupported — harmless */ }
+      const grants = await grantedDevices();
+      for (const g of grants) {
+        if (forgotten.includes(g.id) || (row.name && row.name !== 'Unknown' && g.name === row.name)) {
+          try { await g.forget?.(); } catch (_) { /* forget() unsupported */ }
+        }
+      }
+    } catch (_) { /* getDevices unsupported — nothing to revoke */ }
     setPaired(store?.list() || []);
   }, [detach, store]);
 

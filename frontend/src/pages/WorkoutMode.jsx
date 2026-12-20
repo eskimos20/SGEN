@@ -7,6 +7,7 @@ import { getWorkoutRuntime } from '../workoutmode/WorkoutRuntime';
 import { WorkoutTimeline } from '../workoutmode/session/WorkoutTimeline';
 import { ErgSession } from '../workoutmode/session/ErgSession';
 import { SessionRecorder } from '../workoutmode/session/SessionRecorder';
+import { unlockAudio } from '../workoutmode/audio';
 import DevicePanel from '../components/workoutmode/DevicePanel';
 import RideScreen from '../components/workoutmode/RideScreen';
 
@@ -142,6 +143,7 @@ const WorkoutMode = () => {
   }, [hub, telemetry, disposeSession]);
 
   const startScheduled = useCallback((e) => {
+    unlockAudio();  // gesture — prime the AudioContext for interval beeps
     const steps = e.workout_doc?.steps || e.steps;
     if (!steps?.length) return;
     startWorkout({
