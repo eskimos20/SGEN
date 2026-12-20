@@ -7,8 +7,8 @@ android {
         applicationId "com.sgen.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 50221
-        versionName "5.2.21"
+        versionCode 50222
+        versionName "5.2.22"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

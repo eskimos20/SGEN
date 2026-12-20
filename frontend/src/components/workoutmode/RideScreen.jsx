@@ -9,20 +9,11 @@ const fmt = (s) => {
            : `${m}:${sec.toString().padStart(2, '0')}`;
 };
 
-const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
-  <div className={`bg-white border border-gray-200 text-center sm:shadow-sm ${compact ? 'rounded-none px-2 py-1.5 flex flex-col justify-center' : 'rounded-xl px-3 py-3'}`}>
-    <div className={`uppercase tracking-wider text-gray-400 font-medium ${compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px] mb-0.5'}`}>{label}</div>
-    <div className={`${compact ? 'text-xl' : 'text-2xl sm:text-3xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
-      {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
-    </div>
-    {sub && <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-gray-400 tabular-nums mt-0.5`}>{sub}</div>}
-  </div>
-);
-
 /** TrainingPeaks-style hero metric — huge current value with the
- *  ride avg/max as a small line beneath. Immersive mode only. */
-const HeroTile = ({ icon: Icon, label, value, unit, avg, max, sub, accent, valueStyle, big }) => (
-  <div className="bg-white border border-gray-200 text-center px-2 py-1.5 flex flex-col justify-center">
+ *  ride avg/max as a small line beneath. `flat` drops the card
+ *  rounding/shadow for the edge-to-edge immersive layout. */
+const HeroTile = ({ icon: Icon, label, value, unit, avg, max, sub, accent, valueStyle, big, flat }) => (
+  <div className={`bg-white border border-gray-200 text-center px-2 py-1.5 flex flex-col justify-center ${flat ? '' : 'rounded-xl sm:shadow-sm'}`}>
     <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium flex items-center justify-center gap-1">
       <Icon size={11} className={accent || 'text-gray-400'} /> {label}
     </div>
@@ -143,34 +134,32 @@ const RideScreen = ({
       </div>
       )}
 
-      {/* Immersive hero row — TrainingPeaks-style: four big metrics
+      {/* Hero row — TrainingPeaks-style: four big metrics
           (HR / POWER / CAD / SPEED) with ride avg/max underneath.
           The segment strip under the graph already carries target
           and interval info, so no separate interval card here. */}
-      {immersive && (
-        <div className="grid grid-cols-4 gap-1.5 landscape:gap-2 flex-shrink-0">
-          <HeroTile icon={Heart} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600"
-            avg={telemetry.avgHeartRate} max={telemetry.maxHeartRate} />
-          <HeroTile icon={Zap} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W" big
-            valueStyle={powerZone ? { color: powerZone.color } : undefined}
-            avg={telemetry.avgPowerWatts} max={telemetry.maxPowerWatts} />
-          <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
-            avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} />
-          <HeroTile icon={Gauge} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h"
-            sub={`${avgSpeedKmh != null ? avgSpeedKmh.toFixed(1) : '—'} km/h · ${telemetry.distanceMeters != null ? (telemetry.distanceMeters / 1000).toFixed(1) : '0.0'} km`} />
-        </div>
-      )}
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2 flex-shrink-0">
+        <HeroTile icon={Heart} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600"
+          avg={telemetry.avgHeartRate} max={telemetry.maxHeartRate} flat={immersive} />
+        <HeroTile icon={Zap} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W" big
+          valueStyle={powerZone ? { color: powerZone.color } : undefined}
+          avg={telemetry.avgPowerWatts} max={telemetry.maxPowerWatts} flat={immersive} />
+        <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
+          avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} flat={immersive} />
+        <HeroTile icon={Gauge} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h"
+          sub={`${avgSpeedKmh != null ? avgSpeedKmh.toFixed(1) : '—'} km/h · ${telemetry.distanceMeters != null ? (telemetry.distanceMeters / 1000).toFixed(1) : '0.0'} km`} flat={immersive} />
+      </div>
 
-      {/* Landscape row: workout segment list + graph side by side.
-          `contents` keeps the wrapper transparent in portrait and in
-          the normal (non-immersive) layout. */}
+      {/* Wide row: workout segment list + graph side by side — on
+          desktop (sm+) and landscape phones alike. `contents` keeps
+          the wrapper transparent on narrow portrait screens. */}
       <div className={immersive
-        ? 'contents landscape:flex landscape:flex-1 landscape:min-h-0 landscape:gap-2'
-        : 'contents'}>
-      {/* Segment list — landscape only, TrainingPeaks-style step
-          column with the live step highlighted. */}
-      {immersive && (
-        <aside className="hidden landscape:flex w-44 flex-col bg-white border border-gray-200 shadow-sm overflow-hidden">
+        ? 'contents sm:flex sm:gap-1.5 landscape:flex-1 landscape:min-h-0'
+        : 'contents sm:flex sm:gap-4'}>
+      {/* Segment list — TrainingPeaks-style step column with the
+          live step highlighted; hidden on narrow portrait widths. */}
+      {(
+        <aside className={`hidden sm:flex w-44 flex-col bg-white border border-gray-200 shadow-sm overflow-hidden ${immersive ? '' : 'rounded-xl'}`}>
           <div className="px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-medium border-b border-gray-100 flex justify-between flex-shrink-0">
             <span>Workout</span>
             <span className="tabular-nums">{segIdx >= 0 ? `${segIdx + 1}/` : ''}{segments.length}</span>
@@ -205,7 +194,7 @@ const RideScreen = ({
 
       {/* Workout graph — portrait gets a fixed share of the height so
           it can't swallow the tiles; landscape it fills the column. */}
-      <div className={`bg-white sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'rounded-none flex-1 min-h-0 landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'rounded-xl p-3 sm:p-4'}`}>
+      <div className={`bg-white sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'rounded-none flex-1 min-h-0 landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'rounded-xl p-3 sm:p-4 sm:flex-1 min-w-0'}`}>
         <div className={immersive ? 'flex-1 min-h-0' : undefined}>
           <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
         </div>
@@ -282,30 +271,6 @@ const RideScreen = ({
           </div>
         )}
       </div>
-      </div>
-
-      {/* Tiles + controls stay as column items — `contents` keeps
-          this wrapper transparent in every layout. */}
-      <div className="contents">
-
-      {/* Telemetry tiles — Power lives here in its zone color, with
-          %FTP + zone as the subline (was a separate hero block).
-          Hidden in immersive: the hero row + interval card carry the
-          same data, so the tiles would be duplicates. */}
-      <div className={immersive
-        ? 'hidden'
-        : 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3'}>
-        <Tile compact={immersive} label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
-          sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
-        <Tile compact={immersive} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"
-          valueStyle={powerZone ? { color: powerZone.color } : undefined}
-          sub={pct != null ? `${pct}% FTP${powerZone ? ` · ${powerZone.zone}` : ''}` : null} />
-        <Tile compact={immersive} label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
-        <Tile compact={immersive} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
-        <Tile compact={immersive} label="Avg Heart Rate" value={telemetry.avgHeartRate} unit="bpm" />
-        <Tile compact={immersive} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
-        <Tile compact={immersive} label="Avg Cadence" value={telemetry.avgCadenceRpm} unit="rpm" />
-        <Tile compact={immersive} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
       </div>
 
       {/* Controls — always pinned at the bottom while a session
@@ -485,7 +450,6 @@ const RideScreen = ({
         )}
       </div>
       )}
-      </div>
     </div>
   );
 };
