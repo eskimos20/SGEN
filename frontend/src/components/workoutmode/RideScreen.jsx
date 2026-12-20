@@ -29,7 +29,7 @@ const HeroTile = ({ icon: Icon, label, value, unit, avg, max, sub, accent, value
     <div className={`${big ? 'text-4xl landscape:text-5xl' : 'text-3xl landscape:text-4xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
       {value ?? '—'}<span className="text-sm font-normal text-gray-400 ml-0.5">{unit}</span>
     </div>
-    <div className="text-[10px] text-gray-400 tabular-nums">
+    <div className="text-xs text-gray-400 tabular-nums">
       {sub ?? <>{avg ?? '—'} / {max ?? '—'}<span className="ml-1">avg/max</span></>}
     </div>
   </div>
@@ -86,6 +86,11 @@ const RideScreen = ({
   const powerZone = pct != null ? zoneColor(pct) : null;
 
   const elapsed = sessionState.elapsedSec || 0;
+
+  // Average speed derived from distance / ride time — no extra
+  // telemetry tracking needed.
+  const avgSpeedKmh = telemetry.distanceMeters > 0 && elapsed > 0
+    ? (telemetry.distanceMeters / elapsed) * 3.6 : null;
 
   const segLabel = (s) => s.label || (s.isRamp ? `Ramp ${s.startPct}→${s.endPct}%` : `${s.startPct}% FTP`);
   // Effective watts for a step — ±bias (Click/on-screen buttons)
@@ -152,7 +157,7 @@ const RideScreen = ({
           <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
             avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} />
           <HeroTile icon={Gauge} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h"
-            sub={telemetry.distanceMeters != null ? `${(telemetry.distanceMeters / 1000).toFixed(1)} km` : '— km'} />
+            sub={`${avgSpeedKmh != null ? avgSpeedKmh.toFixed(1) : '—'} km/h · ${telemetry.distanceMeters != null ? (telemetry.distanceMeters / 1000).toFixed(1) : '0.0'} km`} />
         </div>
       )}
 
@@ -165,8 +170,8 @@ const RideScreen = ({
       {/* Segment list — landscape only, TrainingPeaks-style step
           column with the live step highlighted. */}
       {immersive && (
-        <aside className="hidden landscape:flex w-36 flex-col bg-white border border-gray-200 shadow-sm overflow-hidden">
-          <div className="px-2 py-1.5 text-[9px] uppercase tracking-wider text-gray-400 font-medium border-b border-gray-100 flex justify-between flex-shrink-0">
+        <aside className="hidden landscape:flex w-44 flex-col bg-white border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-2.5 py-1.5 text-[10px] uppercase tracking-wider text-gray-400 font-medium border-b border-gray-100 flex justify-between flex-shrink-0">
             <span>Workout</span>
             <span className="tabular-nums">{segIdx >= 0 ? `${segIdx + 1}/` : ''}{segments.length}</span>
           </div>
@@ -179,19 +184,19 @@ const RideScreen = ({
               return (
                 <div
                   key={i}
-                  className={`flex items-center gap-1 px-1.5 py-1 border-l-[3px] text-[10px] ${
+                  className={`flex items-center gap-1.5 px-2 py-1.5 border-l-[3px] text-xs ${
                     active ? 'bg-gray-50 font-semibold' : done ? 'opacity-40' : ''
                   }`}
                   style={{ borderLeftColor: color }}
                 >
-                  <span className="tabular-nums text-gray-400 w-7 flex-shrink-0">{fmt(s.duration)}</span>
+                  <span className="tabular-nums text-gray-400 w-9 flex-shrink-0">{fmt(s.duration)}</span>
                   <span className="truncate flex-1" style={{ color: active || !done ? color : '#9ca3af' }}>{segLabel(s)}</span>
-                  <span className="tabular-nums text-gray-500 flex-shrink-0">{segWatts(s, i)}w</span>
+                  <span className="tabular-nums text-gray-600 flex-shrink-0">{segWatts(s, i)}w</span>
                 </div>
               );
             })}
           </div>
-          <div className="px-2 py-1 border-t border-gray-100 text-[9px] text-gray-400 tabular-nums flex justify-between flex-shrink-0">
+          <div className="px-2.5 py-1.5 border-t border-gray-100 text-[10px] text-gray-400 tabular-nums flex justify-between flex-shrink-0">
             <span>Remaining</span>
             <span>{fmt(Math.max(0, (workout.timeline.totalSec || 0) - elapsedF))}</span>
           </div>
