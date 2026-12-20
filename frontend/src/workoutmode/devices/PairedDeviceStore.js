@@ -39,6 +39,31 @@ export class PairedDeviceStore {
       const res = await this.api.get('/workout/devices');
       if (Array.isArray(res.data)) {
         this.devices = res.data;
+        // Retire duplicate rows for the same physical device — Chrome
+        // mints a new device.id between sessions, leaving stale-address
+        // rows behind. Same name + same (or unknown) role = duplicate;
+        // keep the newest, delete the rest from the server.
+        const byName = new Map();
+        for (const d of this.devices) {
+          if (!d.name || d.name === 'Unknown') continue;
+          const g = byName.get(d.name) || [];
+          g.push(d);
+          byName.set(d.name, g);
+        }
+        for (const group of byName.values()) {
+          if (group.length < 2) continue;
+          group.sort((a, b) => (b.addedAt ?? 0) - (a.addedAt ?? 0));
+          for (let i = 1; i < group.length; i++) {
+            const s = group[i];
+            const dup = group.slice(0, i).some((k) =>
+              k.role === s.role || k.role === 'unknown' || s.role === 'unknown');
+            if (!dup) continue;
+            this.devices = this.devices.filter((d) => d !== s);
+            try {
+              await this.api.delete(`/workout/devices/${encodeURIComponent(s.address)}`);
+            } catch (_) { /* stays until the next sync retries */ }
+          }
+        }
         this.#saveLocal();
       }
     } catch (_) { /* offline — local list stands */ }
@@ -49,12 +74,14 @@ export class PairedDeviceStore {
   find(address) { return this.devices.find((d) => d.address === address) || null; }
 
   async remember(record) {
-    // Chrome can mint a new device.id across page loads — if a row
-    // with the same name+role exists under an old id, retire it so
-    // the server roster stays one row per physical device.
-    const stale = this.devices.find((d) =>
-      d.address !== record.address && d.name === record.name && d.role === record.role);
-    if (stale) await this.forget(stale.address);
+    // Chrome can mint a new device.id across page loads — retire
+    // every row with the same name under an old id (role may have
+    // been stored as 'unknown'), so the roster stays one row per
+    // physical device.
+    const stale = this.devices.filter((d) =>
+      d.address !== record.address && d.name === record.name &&
+      (d.role === record.role || d.role === 'unknown' || record.role === 'unknown'));
+    for (const s of stale) await this.forget(s.address);
 
     const existing = this.find(record.address);
     if (existing) {

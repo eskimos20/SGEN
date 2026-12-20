@@ -259,14 +259,27 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
   const forget = useCallback(async (address) => {
     await detach(address);
     await store?.forget(address);
+    // Also revoke the browser-side grant — without this the native
+    // device chooser keeps tagging the device as "Paired" forever.
+    try {
+      const dev = cachedDevice(address)
+        || (await grantedDevices()).find((g) => g.id === address);
+      await dev?.forget?.();
+    } catch (_) { /* BluetoothDevice.forget() unsupported — harmless */ }
     setPaired(store?.list() || []);
   }, [detach, store]);
 
   const readyCount = devices.filter((d) => d.state === 'READY').length;
 
   // One unified device list: live roster entries first, then
-  // remembered devices that aren't attached right now.
-  const rememberedOnly = paired.filter((d) => !devices.some((x) => x.address === d.address));
+  // remembered devices that aren't attached right now. Match on
+  // name+role too — Chrome can mint a new device.id between sessions,
+  // which would otherwise show the same physical device twice (once
+  // live under its new id, once remembered under the stale one).
+  const rememberedOnly = paired.filter((d) => !devices.some((x) =>
+    x.address === d.address ||
+    (d.name && d.name !== 'Unknown' && x.name === d.name &&
+      (x.role === d.role || x.role === 'unknown' || d.role === 'unknown'))));
   const roster = [...devices, ...rememberedOnly];
 
 
