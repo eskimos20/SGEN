@@ -21,7 +21,7 @@ const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
 
 /** TrainingPeaks-style hero metric — huge current value with the
  *  ride avg/max as a small line beneath. Immersive mode only. */
-const HeroTile = ({ icon: Icon, label, value, unit, avg, max, accent, valueStyle, big }) => (
+const HeroTile = ({ icon: Icon, label, value, unit, avg, max, sub, accent, valueStyle, big }) => (
   <div className="bg-white border border-gray-200 text-center px-2 py-1.5 flex flex-col justify-center">
     <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium flex items-center justify-center gap-1">
       <Icon size={11} className={accent || 'text-gray-400'} /> {label}
@@ -30,7 +30,7 @@ const HeroTile = ({ icon: Icon, label, value, unit, avg, max, accent, valueStyle
       {value ?? '—'}<span className="text-sm font-normal text-gray-400 ml-0.5">{unit}</span>
     </div>
     <div className="text-[10px] text-gray-400 tabular-nums">
-      {avg ?? '—'} / {max ?? '—'}<span className="ml-1">avg/max</span>
+      {sub ?? <>{avg ?? '—'} / {max ?? '—'}<span className="ml-1">avg/max</span></>}
     </div>
   </div>
 );
@@ -138,46 +138,21 @@ const RideScreen = ({
       </div>
       )}
 
-      {/* Immersive hero row — TrainingPeaks-style: three big metrics
-          (HR / POWER / CAD) with ride avg/max underneath, plus the
-          current-interval card on the right in landscape. */}
+      {/* Immersive hero row — TrainingPeaks-style: four big metrics
+          (HR / POWER / CAD / SPEED) with ride avg/max underneath.
+          The segment strip under the graph already carries target
+          and interval info, so no separate interval card here. */}
       {immersive && (
-        <div className="flex flex-col landscape:flex-row gap-1.5 landscape:gap-2 flex-shrink-0">
-          <div className="grid grid-cols-3 gap-1.5 landscape:gap-2 flex-1">
-            <HeroTile icon={Heart} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600"
-              avg={telemetry.avgHeartRate} max={telemetry.maxHeartRate} />
-            <HeroTile icon={Zap} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W" big
-              valueStyle={powerZone ? { color: powerZone.color } : undefined}
-              avg={telemetry.avgPowerWatts} max={telemetry.maxPowerWatts} />
-            <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
-              avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} />
-          </div>
-          {/* Current-interval card — a side column in landscape, a
-              full-width strip under the heroes in portrait. */}
-          <div className="flex flex-col justify-center bg-white border border-gray-200 px-3 py-1.5 shadow-sm gap-0.5 landscape:w-60">
-            <div className="flex items-center justify-between">
-              <span className="text-[9px] uppercase tracking-wider text-gray-400 font-medium">Current Interval</span>
-              <span className="text-xs font-semibold" style={{ color: segZone?.color || '#3b82f6' }}>
-                {seg ? `${fmt(seg.duration)} @ ${segWatts(seg, segIdx)}w` : '—'}
-              </span>
-            </div>
-            <div className="text-sm font-semibold text-gray-900 leading-tight">
-              {seg ? segLabel(seg) : 'Waiting to start'}
-              <span className="text-gray-400 font-normal ml-1.5 text-xs">
-                Target {sessionState.targetWatts ?? '—'} W{(sessionState.biasWatts ?? 0) !== 0 ? ` (${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts})` : ''}
-              </span>
-            </div>
-            <div className="flex justify-between text-[11px] text-gray-500 tabular-nums">
-              <span>{fmt(Math.max(0, segElapsed))} elapsed</span>
-              <span>{fmt(Math.max(0, sessionState.segmentRemainingSec ?? 0))} left</span>
-            </div>
-            <div className="flex justify-between text-[11px] text-gray-500 tabular-nums border-t border-gray-100 pt-0.5">
-              <span className="flex items-center gap-0.5"><Heart size={10} className="text-red-500" /> {telemetry.avgHeartRate ?? '—'}</span>
-              <span className="flex items-center gap-0.5"><Zap size={10} className="text-yellow-500" /> {telemetry.avgPowerWatts ?? '—'}w</span>
-              <span className="flex items-center gap-0.5"><RotateCw size={10} /> {telemetry.avgCadenceRpm ?? '—'}</span>
-              <span className="flex items-center gap-0.5"><Gauge size={10} /> {telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : '—'}</span>
-            </div>
-          </div>
+        <div className="grid grid-cols-4 gap-1.5 landscape:gap-2 flex-shrink-0">
+          <HeroTile icon={Heart} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600"
+            avg={telemetry.avgHeartRate} max={telemetry.maxHeartRate} />
+          <HeroTile icon={Zap} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W" big
+            valueStyle={powerZone ? { color: powerZone.color } : undefined}
+            avg={telemetry.avgPowerWatts} max={telemetry.maxPowerWatts} />
+          <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
+            avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} />
+          <HeroTile icon={Gauge} label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h"
+            sub={telemetry.distanceMeters != null ? `${(telemetry.distanceMeters / 1000).toFixed(1)} km` : '— km'} />
         </div>
       )}
 
