@@ -155,7 +155,7 @@ const RideScreen = ({
 
       {/* Telemetry tiles — Power lives here in its zone color, with
           %FTP + zone as the subline (was a separate hero block). */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3">
         <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
           sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
         <Tile label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"

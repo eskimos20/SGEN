@@ -6,6 +6,32 @@ import api from '../../api/axios';
 
 const VERSION_NOTES = [
   {
+    title: 'Workout Mode — Immersive Player & Android',
+    date: '2026-12-21',
+    features: [
+      {
+        icon: '🖥️',
+        title: 'Immersive Full-Screen Riding',
+        description: 'The moment you start pedaling the player takes over the whole screen — menus and page chrome hide so the graph and metrics get maximum space. Coast or pause and the normal layout returns; pedal again and you are back in full screen. Works great in landscape on your phone too.'
+      },
+      {
+        icon: '📱',
+        title: 'Bluetooth in the Android App',
+        description: 'Workout Mode now works inside the SGEN Android app — trainers, sensors and controllers connect natively over Bluetooth LE, with stable device addresses and automatic reconnect.'
+      },
+      {
+        icon: '🔊',
+        title: 'Sound On/Off Toggle',
+        description: 'A speaker toggle in the Workout Mode header controls the interval countdown beeps — your choice is remembered between rides.'
+      },
+      {
+        icon: '🎨',
+        title: 'Player Polish',
+        description: 'Bars now use the exact same zone colors as the Calendar, ERG changes ramp in smoothly over one second, and a new Avg Cadence tile completes the metrics row.'
+      }
+    ]
+  },
+  {
     title: 'Workout Mode',
     date: '2026-12-20',
     features: [

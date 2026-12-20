@@ -202,6 +202,15 @@ const WorkoutMode = () => {
   ];
   const stepIndex = steps.findIndex((s) => s.id === phase);
 
+  // Immersive player: while the clock is actually running the ride
+  // takes over the whole viewport — app menus and page chrome hide
+  // behind a full-screen overlay so the graph and tiles get maximum
+  // space. Any pause (manual or auto-pause from coasting) drops back
+  // to the normal layout; pedaling again restores it.
+  const sessionEnded = sessionState.stopped || sessionState.finished;
+  const immersive = phase === 'ride' && !!session && !!sessionState.started
+    && !sessionState.paused && !sessionState.autoPaused && !sessionEnded;
+
   return (
     <div className="w-full max-w-[1600px] mx-auto space-y-4 sm:space-y-6 p-2 sm:p-4 lg:p-6">
       {/* Header + steps */}
@@ -255,22 +264,45 @@ const WorkoutMode = () => {
         />
       )}
       {phase === 'ride' && workout && (
-        <RideScreen
-          workout={workout}
-          session={session}
-          sessionState={sessionState}
-          telemetry={telemetryState}
-          trainerConnected={!!hub.trainer}
-          onEnd={endRide}
-          onPause={() => session?.pause()}
-          onResume={() => session?.resume()}
-          onSkip={() => session?.skipSegment()}
-          onBias={(d) => session?.adjustBias(d)}
-          onSave={saveSession}
-          onExit={backToDevices}
-          saving={saving}
-          savedResult={savedResult}
-        />
+        immersive ? (
+          <div className="fixed inset-0 z-[60] bg-gray-50 overflow-y-auto overscroll-contain">
+            <div className="w-full max-w-[1600px] mx-auto p-2 sm:p-4">
+              <RideScreen
+                workout={workout}
+                session={session}
+                sessionState={sessionState}
+                telemetry={telemetryState}
+                trainerConnected={!!hub.trainer}
+                onEnd={endRide}
+                onPause={() => session?.pause()}
+                onResume={() => session?.resume()}
+                onSkip={() => session?.skipSegment()}
+                onBias={(d) => session?.adjustBias(d)}
+                onSave={saveSession}
+                onExit={backToDevices}
+                saving={saving}
+                savedResult={savedResult}
+              />
+            </div>
+          </div>
+        ) : (
+          <RideScreen
+            workout={workout}
+            session={session}
+            sessionState={sessionState}
+            telemetry={telemetryState}
+            trainerConnected={!!hub.trainer}
+            onEnd={endRide}
+            onPause={() => session?.pause()}
+            onResume={() => session?.resume()}
+            onSkip={() => session?.skipSegment()}
+            onBias={(d) => session?.adjustBias(d)}
+            onSave={saveSession}
+            onExit={backToDevices}
+            saving={saving}
+            savedResult={savedResult}
+          />
+        )
       )}
     </div>
   );
