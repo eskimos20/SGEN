@@ -88,7 +88,13 @@ const RideScreen = ({
   const elapsed = sessionState.elapsedSec || 0;
 
   const segLabel = (s) => s.label || (s.isRamp ? `Ramp ${s.startPct}→${s.endPct}%` : `${s.startPct}% FTP`);
-  const segWatts = (s) => Math.round(((s.startPct + s.endPct) / 2) * (workout.ftp || 200) / 100);
+  // Effective watts for a step — ±bias (Click/on-screen buttons)
+  // raises the target of everything not yet ridden, same rule the
+  // graph bars use.
+  const segWatts = (s, i) => {
+    const bias = i != null && i < segIdx ? 0 : (sessionState.biasWatts ?? 0);
+    return Math.round(((s.startPct + s.endPct) / 2) * (workout.ftp || 200) / 100) + bias;
+  };
 
   return (
     <div
@@ -152,7 +158,7 @@ const RideScreen = ({
             <div className="flex items-center justify-between">
               <span className="text-[9px] uppercase tracking-wider text-gray-400 font-medium">Current Interval</span>
               <span className="text-xs font-semibold" style={{ color: segZone?.color || '#3b82f6' }}>
-                {seg ? `${fmt(seg.duration)} @ ${segWatts(seg)}w` : '—'}
+                {seg ? `${fmt(seg.duration)} @ ${segWatts(seg, segIdx)}w` : '—'}
               </span>
             </div>
             <div className="text-sm font-semibold text-gray-900 leading-tight">
@@ -205,7 +211,7 @@ const RideScreen = ({
                 >
                   <span className="tabular-nums text-gray-400 w-7 flex-shrink-0">{fmt(s.duration)}</span>
                   <span className="truncate flex-1" style={{ color: active || !done ? color : '#9ca3af' }}>{segLabel(s)}</span>
-                  <span className="tabular-nums text-gray-500 flex-shrink-0">{segWatts(s)}w</span>
+                  <span className="tabular-nums text-gray-500 flex-shrink-0">{segWatts(s, i)}w</span>
                 </div>
               );
             })}
