@@ -20,6 +20,7 @@ export class TelemetryStore extends EventTarget {
       /** Whole-ride running averages, refreshed per sample. */
       avgPowerWatts: null,
       avgHeartRate: null,
+      avgCadenceRpm: null,
       /** Timestamp of the last device-reported power/cadence — the
        *  ride clock ignores metrics older than a few seconds so stale
        *  values can't fake pedaling. */
@@ -30,9 +31,11 @@ export class TelemetryStore extends EventTarget {
     this.#powerN = 0;
     this.#hrSum = 0;
     this.#hrN = 0;
+    this.#cadSum = 0;
+    this.#cadN = 0;
   }
 
-  #powerSum; #powerN; #hrSum; #hrN;
+  #powerSum; #powerN; #hrSum; #hrN; #cadSum; #cadN;
 
   /** Merge partial metrics from any device. */
   update(patch) {
@@ -58,19 +61,26 @@ export class TelemetryStore extends EventTarget {
       this.#hrN += 1;
       this.state.avgHeartRate = Math.round(this.#hrSum / this.#hrN);
     }
+    if ((sample.cadence ?? 0) > 0) {
+      this.#cadSum += sample.cadence;
+      this.#cadN += 1;
+      this.state.avgCadenceRpm = Math.round(this.#cadSum / this.#cadN);
+    }
   }
 
   reset() {
     this.state = {
       powerWatts: null, cadenceRpm: null, speedKmh: null, heartRate: null,
       distanceMeters: null, resistance: null, targetWatts: null, ergBiasWatts: 0,
-      avgPowerWatts: null, avgHeartRate: null, lastMetricsMs: 0,
+      avgPowerWatts: null, avgHeartRate: null, avgCadenceRpm: null, lastMetricsMs: 0,
     };
     this.samples = [];
     this.#powerSum = 0;
     this.#powerN = 0;
     this.#hrSum = 0;
     this.#hrN = 0;
+    this.#cadSum = 0;
+    this.#cadN = 0;
     this.dispatchEvent(new CustomEvent('telemetry', { detail: this.state }));
   }
 }

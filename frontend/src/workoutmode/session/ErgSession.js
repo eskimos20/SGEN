@@ -33,6 +33,7 @@ export class ErgSession extends EventTarget {
     this.lastWrittenTarget = null;
     this.writeIntervalMs = 2000;   // don't spam the trainer — write at most every 2 s
     this.lastWriteMs = 0;
+    this.smoothGen = 0;            // generation counter — aborts an in-flight ERG ramp
     this.timer = null;
     this.emitTimer = null;  // 4 Hz state pump so the UI clock/progress sweep smoothly
     this.lastTickMs = 0;    // wall-clock of the last 1 Hz tick — sub-second fraction base
@@ -92,6 +93,7 @@ export class ErgSession extends EventTarget {
     clearInterval(this.emitTimer);
     this.timer = null;
     this.emitTimer = null;
+    this.smoothGen += 1;      // abort any in-flight ERG ramp
     this.stopped = true;
     try { await this.trainer.sendControl({ opcode: 0x08, params: new Uint8Array(0) }); } catch (_) { /* best effort */ }
     this.#emitState();
@@ -105,7 +107,35 @@ export class ErgSession extends EventTarget {
     clearInterval(this.emitTimer);
     this.timer = null;
     this.emitTimer = null;
+    this.smoothGen += 1;      // abort any in-flight ERG ramp
     this.trainer = null;
+  }
+
+  /** Write an ERG target, stepping from the previously written value
+   *  to the new one over ~1 s so resistance ramps in instead of
+   *  jolting at each segment boundary. A newer write supersedes an
+   *  in-flight ramp via the generation counter, and a
+   *  stopped/disposed session aborts mid-ramp. Bias nudges bypass
+   *  the ramp — adjustBias nulls lastWrittenTarget, which reads as
+   *  'no previous value' and writes directly. */
+  async #writeTarget(target) {
+    const gen = ++this.smoothGen;
+    const from = this.lastWrittenTarget;
+    this.lastWrittenTarget = target;
+    this.lastWriteMs = Date.now();
+    try {
+      if (from == null || from === target) {
+        await this.trainer.sendErgTargetPower(target);
+        return;
+      }
+      const steps = 4;
+      for (let i = 1; i <= steps; i++) {
+        if (gen !== this.smoothGen || !this.trainer) return;
+        await this.trainer.sendErgTargetPower(
+          Math.round(from + (target - from) * (i / steps)));
+        if (i < steps) await new Promise((r) => setTimeout(r, 250));
+      }
+    } catch (_) { /* trainer may drop — the next tick retries */ }
   }
 
   /** Pick a stopped session back up where the clock left it. */
@@ -158,11 +188,7 @@ export class ErgSession extends EventTarget {
     const now = Date.now();
     if ((target !== this.lastWrittenTarget || now - this.lastWriteMs > this.writeIntervalMs * 5)
         && now - this.lastWriteMs > 250) {
-      this.lastWriteMs = now;
-      try {
-        await this.trainer.sendErgTargetPower(target);
-        this.lastWrittenTarget = target;
-      } catch (_) { /* trainer may drop — next tick retries */ }
+      await this.#writeTarget(target);
     }
 
     // Driver housekeeping (retry/ERG-emulation loops).

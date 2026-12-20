@@ -144,17 +144,18 @@ const RideScreen = ({
 
       {/* Telemetry tiles — Power lives here in its zone color, with
           %FTP + zone as the subline (was a separate hero block). */}
-      <div className="grid grid-cols-2 sm:grid-cols-7 gap-2 sm:gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-3">
+        <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
+          sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
         <Tile label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W"
           valueStyle={powerZone ? { color: powerZone.color } : undefined}
           sub={pct != null ? `${pct}% FTP${powerZone ? ` · ${powerZone.zone}` : ''}` : null} />
-        <Tile label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
-          sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
         <Tile label="Avg Power" value={telemetry.avgPowerWatts} unit="W" />
-        <Tile label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
-        <Tile label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
         <Tile label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600" />
-        <Tile label="Avg HR" value={telemetry.avgHeartRate} unit="bpm" />
+        <Tile label="Avg Heart Rate" value={telemetry.avgHeartRate} unit="bpm" />
+        <Tile label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm" />
+        <Tile label="Avg Cadence" value={telemetry.avgCadenceRpm} unit="rpm" />
+        <Tile label="Speed" value={telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : null} unit="km/h" />
       </div>
 
       {/* Controls — hidden pre-start: pedaling auto-starts the ride,
