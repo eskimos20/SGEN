@@ -39,7 +39,7 @@ export class TelemetryStore extends EventTarget {
     this.#cadN = 0;
   }
 
-  #powerSum; #powerN; #hrSum; #hrN; #cadSum; #cadN;
+  #powerSum; #powerN; #hrSum; #hrN; #cadSum; #cadN; #distMeters = 0;
 
   /** Merge partial metrics from any device. */
   update(patch) {
@@ -73,6 +73,15 @@ export class TelemetryStore extends EventTarget {
       this.state.avgCadenceRpm = Math.round(this.#cadSum / this.#cadN);
       this.state.maxCadenceRpm = Math.max(this.state.maxCadenceRpm ?? 0, Math.round(sample.cadence));
     }
+    // Distance: integrate speed (km/h → m/s × 1 s sample). Only fills
+    // state when the trainer itself never reports a distance — a real
+    // device counter wins whenever it exists.
+    if ((sample.speed ?? 0) > 0) {
+      this.#distMeters += (sample.speed ?? 0) / 3.6;
+      if (!this.state.distanceMeters) {
+        this.state.distanceMeters = Math.round(this.#distMeters);
+      }
+    }
   }
 
   reset() {
@@ -90,6 +99,7 @@ export class TelemetryStore extends EventTarget {
     this.#hrN = 0;
     this.#cadSum = 0;
     this.#cadN = 0;
+    this.#distMeters = 0;
     this.dispatchEvent(new CustomEvent('telemetry', { detail: this.state }));
   }
 }
