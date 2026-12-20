@@ -1,5 +1,8 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
+import { StatusBar } from '@capacitor/status-bar';
+import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
 import { getCalendarDisplayRange } from '../utils/calendarUtils';
@@ -229,6 +232,20 @@ const WorkoutMode = () => {
   const immersive = mobileView && phase === 'ride' && !!session
     && !sessionState.paused && !sessionState.autoPaused && !sessionEnded;
 
+  // Native: while the immersive player is up the status bar hides so
+  // the ride uses the full screen surface, and orientation is locked
+  // to "any" — full sensor rotation even when the phone's system
+  // auto-rotate is off. Restored on pause/exit/unmount.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !immersive) return undefined;
+    StatusBar.hide().catch(() => {});
+    ScreenOrientation.lock({ orientation: 'any' }).catch(() => {});
+    return () => {
+      StatusBar.show().catch(() => {});
+      ScreenOrientation.unlock().catch(() => {});
+    };
+  }, [immersive]);
+
   return (
     <div className="w-full max-w-[1600px] mx-auto space-y-4 sm:space-y-6 p-2 sm:p-4 lg:p-6">
       {/* Header + steps */}
@@ -283,9 +300,12 @@ const WorkoutMode = () => {
       )}
       {phase === 'ride' && workout && (
         immersive ? (
-          // Full-viewport overlay — overflow-hidden + the compact
-          // immersive layout make everything fit without scrolling.
-          <div className="fixed inset-0 z-[60] bg-gray-50 overflow-hidden">
+          // Full-viewport overlay rendered through a portal so no
+          // ancestor (header/main/overflow) can clip or out-stack it.
+          // overflow-hidden + the compact immersive layout make
+          // everything fit without scrolling.
+          createPortal(
+            <div className="fixed inset-0 z-[100] bg-gray-50 overflow-hidden">
             <RideScreen
               workout={workout}
               session={session}
@@ -303,7 +323,9 @@ const WorkoutMode = () => {
               savedResult={savedResult}
               immersive
             />
-          </div>
+            </div>,
+            document.body
+          )
         ) : (
           <RideScreen
             workout={workout}
