@@ -53,7 +53,7 @@ const WorkoutGraph = ({ timeline, elapsedSec = 0, biasWatts = 0 }) => {
               style={{
                 backgroundColor: color,
                 clipPath: clip,
-                opacity: done ? 0.3 : active ? 1 : 0.7,
+                opacity: done ? 0.3 : 1,
                 boxShadow: active ? `0 0 0 2px ${color}` : 'none',
               }}
             />

@@ -6,6 +6,37 @@ import api from '../../api/axios';
 
 const VERSION_NOTES = [
   {
+    title: 'Workout Mode',
+    date: '2026-12-20',
+    features: [
+      {
+        icon: '🚴',
+        title: 'Ride Workouts on Your Trainer',
+        description: 'A brand new Workout Mode turns SGEN into a real indoor trainer app. Connect your smart trainer over Bluetooth and ride today\'s scheduled workout with full ERG control — the trainer follows every interval automatically.'
+      },
+      {
+        icon: '📶',
+        title: 'Direct Bluetooth Device Support',
+        description: 'Pair your trainer, power meter, heart rate strap and Zwift Click/Play controllers straight from the page — no companion apps needed. Devices are remembered and reconnect automatically when you return.'
+      },
+      {
+        icon: '🎮',
+        title: 'Live Ride Screen',
+        description: 'Zone-colored workout graph with a moving cursor, target/power/heart rate/cadence/speed tiles, ±1W intensity trim from the Click buttons, auto start when you pedal and auto pause when you stop.'
+      },
+      {
+        icon: '🔔',
+        title: 'Interval Countdown',
+        description: 'Audible 3-2-1 countdown beeps and a pulsing zone-colored flash mark every interval change. Sound can be toggled on or off from the Workout Mode header.'
+      },
+      {
+        icon: '💾',
+        title: 'Save & Upload',
+        description: 'Finished rides save with RPE, feel and notes — then upload to Intervals.icu with accurate lap-by-lap intervals, exactly like a recorded outdoor ride.'
+      }
+    ]
+  },
+  {
     title: 'Garmin Connect — Live Sync',
     date: '2026-11-26',
     features: [
