@@ -128,12 +128,22 @@ export class ErgSession extends EventTarget {
         await this.trainer.sendErgTargetPower(target);
         return;
       }
-      const steps = 10;
-      for (let i = 1; i <= steps; i++) {
+      // Time-interpolated ramp over ~1 s: write every 50 ms but only
+      // when the rounded value actually moved — large jumps get ~20
+      // writes (effectively continuous), small ones skip duplicates.
+      const rampMs = 1000;
+      const t0 = Date.now();
+      let last = -1;
+      for (;;) {
         if (gen !== this.smoothGen || !this.trainer) return;
-        await this.trainer.sendErgTargetPower(
-          Math.round(from + (target - from) * (i / steps)));
-        if (i < steps) await new Promise((r) => setTimeout(r, 100));
+        const f = Math.min(1, (Date.now() - t0) / rampMs);
+        const v = Math.round(from + (target - from) * f);
+        if (v !== last) {
+          await this.trainer.sendErgTargetPower(v);
+          last = v;
+        }
+        if (f >= 1) return;
+        await new Promise((r) => setTimeout(r, 50));
       }
     } catch (_) { /* trainer may drop — the next tick retries */ }
   }
