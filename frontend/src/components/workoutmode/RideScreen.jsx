@@ -10,9 +10,9 @@ const fmt = (s) => {
 };
 
 const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
-  <div className={`bg-white border border-gray-200 rounded-xl text-center sm:shadow-sm ${compact ? 'px-2 py-1.5' : 'px-3 py-3'}`}>
+  <div className={`bg-white border border-gray-200 rounded-xl text-center sm:shadow-sm ${compact ? 'px-2 py-1.5 flex flex-col justify-center' : 'px-3 py-3'}`}>
     <div className={`uppercase tracking-wider text-gray-400 font-medium ${compact ? 'text-[9px]' : 'text-[10px] sm:text-[11px] mb-0.5'}`}>{label}</div>
-    <div className={`${compact ? 'text-lg' : 'text-2xl sm:text-3xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
+    <div className={`${compact ? 'text-xl' : 'text-2xl sm:text-3xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
     {sub && <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-gray-400 tabular-nums mt-0.5`}>{sub}</div>}
@@ -72,7 +72,15 @@ const RideScreen = ({
   const elapsed = sessionState.elapsedSec || 0;
 
   return (
-    <div className={immersive ? 'h-full flex flex-col gap-2 p-2' : 'space-y-3 sm:space-y-4'}>
+    <div
+      className={immersive ? 'h-full flex flex-col landscape:flex-row gap-2 p-2' : 'space-y-3 sm:space-y-4'}
+      style={immersive ? {
+        // Android gesture nav sits on the screen edge in landscape —
+        // keep content clear of it.
+        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+      } : undefined}
+    >
       {/* Header — hidden in immersive mode: elapsed + ride status
           float as a chip over the graph instead, so the bars keep
           maximum height (critical in landscape). */}
@@ -105,9 +113,10 @@ const RideScreen = ({
       </div>
       )}
 
-      {/* Workout graph — flexes to fill leftover height in immersive
-          mode so everything fits the viewport without scrolling. */}
-      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'flex-1 min-h-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
+      {/* Workout graph — portrait gets a fixed share of the height so
+          it can't swallow the tiles; landscape goes two-column with
+          the graph taking the wide left side. */}
+      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'h-[35%] landscape:h-auto landscape:flex-[2.2] landscape:min-w-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
         <div className={immersive ? 'flex-1 min-h-0' : undefined}>
           <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
         </div>
@@ -186,11 +195,19 @@ const RideScreen = ({
       </div>
 
 
+      {/* Landscape: tiles + controls form the right column beside the
+          graph. `contents` keeps this wrapper transparent in portrait
+          and non-immersive layouts. */}
+      <div className={immersive
+        ? 'contents landscape:flex landscape:flex-col landscape:flex-1 landscape:gap-2 landscape:min-w-0'
+        : 'contents'}>
+
       {/* Telemetry tiles — Power lives here in its zone color, with
           %FTP + zone as the subline (was a separate hero block).
-          Immersive: 4×2 portrait / 8×1 landscape, compact height. */}
+          Immersive: 4×2 portrait / 2×4 landscape, stretching to fill
+          the space the graph leaves. */}
       <div className={immersive
-        ? 'grid grid-cols-4 landscape:grid-cols-8 gap-1.5 flex-shrink-0'
+        ? 'grid grid-cols-4 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-4 gap-1.5 flex-1 min-h-0'
         : 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3'}>
         <Tile compact={immersive} label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
           sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />
@@ -373,6 +390,7 @@ const RideScreen = ({
         )}
       </div>
       )}
+      </div>
     </div>
   );
 };
