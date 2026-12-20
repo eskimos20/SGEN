@@ -4,8 +4,8 @@
     <!-- Base application theme — NoActionBar: the WebView provides all
          chrome, the native title bar only wastes screen space. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="windowActionBar">false</item>
-        <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
         <!-- Customize your theme here. -->
         <item name="colorPrimary">@color/colorPrimary</item>
@@ -14,19 +14,22 @@
     </style>
 
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
-        <item name="windowActionBar">false</item>
-        <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:background">@null</item>
     </style>
 
 
     <!-- This is the theme the activity actually lives under (set in
          the manifest) — Theme.SplashScreen is only the launch look.
-         Kill its title bar and the status bar here too. -->
+         On API 29+ its parent is android:Theme.DeviceDefault.DayNight,
+         a PLATFORM theme with windowNoTitle=false — which draws the
+         legacy title bar ("SGEN" + app icon). The attrs must use the
+         android: prefix; unprefixed appcompat attrs do nothing here. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
-        <item name="windowActionBar">false</item>
-        <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
         <item name="android:windowFullscreen">true</item>
     </style>
 </resources>
