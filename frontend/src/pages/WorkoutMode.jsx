@@ -1,7 +1,6 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
-import { StatusBar } from '@capacitor/status-bar';
 import { ScreenOrientation } from '@capacitor/screen-orientation';
 import { useAuth } from '../context/AuthContext';
 import { useCalendar } from '../context/CalendarContext';
@@ -214,11 +213,10 @@ const WorkoutMode = () => {
   const stepIndex = steps.findIndex((s) => s.id === phase);
 
   // Immersive player (mobile/native only): from the moment Start
-  // Workout is pressed the ride takes over the whole viewport — app
-  // menus and page chrome hide behind a full-screen overlay so the
-  // graph and tiles get maximum space. Any pause (manual or auto-pause
-  // from coasting) drops back to the normal layout; pedaling again
-  // restores it.
+  // Workout is pressed until the ride ends or is exited, the player
+  // takes over the whole viewport — pausing (manual or auto-pause
+  // from coasting) keeps the full-screen view, since Resume/End are
+  // inside the player.
   const [mobileView, setMobileView] = useState(() =>
     Capacitor.isNativePlatform() || window.matchMedia(MOBILE_PLAYER_QUERY).matches);
   useEffect(() => {
@@ -229,19 +227,16 @@ const WorkoutMode = () => {
   }, []);
 
   const sessionEnded = sessionState.stopped || sessionState.finished;
-  const immersive = mobileView && phase === 'ride' && !!session
-    && !sessionState.paused && !sessionState.autoPaused && !sessionEnded;
+  const immersive = mobileView && phase === 'ride' && !!session && !sessionEnded;
 
-  // Native: while the immersive player is up the status bar hides so
-  // the ride uses the full screen surface, and orientation is locked
+  // Native: while the immersive player is up, orientation is locked
   // to "any" — full sensor rotation even when the phone's system
-  // auto-rotate is off. Restored on pause/exit/unmount.
+  // auto-rotate is off. Restored on exit/unmount. (The status bar is
+  // hidden app-wide via the windowFullscreen theme.)
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !immersive) return undefined;
-    StatusBar.hide().catch(() => {});
     ScreenOrientation.lock({ orientation: 'any' }).catch(() => {});
     return () => {
-      StatusBar.show().catch(() => {});
       ScreenOrientation.unlock().catch(() => {});
     };
   }, [immersive]);
