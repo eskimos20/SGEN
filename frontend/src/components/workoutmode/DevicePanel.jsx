@@ -203,13 +203,21 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
   const reconnectGranted = useCallback(async () => {
     const granted = await grantedDevices();
     for (const rec of store?.list() || []) {
-      if (connectedAddrs.has(rec.address) || connecting === rec.address) continue;
+      // The hub is the live truth — React state may lag a render, and
+      // Chrome can mint a new device.id, so match on name as well.
+      // Skipping here avoids a pointless re-attach (and its spinner)
+      // for devices that stayed connected across navigation.
+      const alreadyLive = [...hub.devices.values()].some((d) =>
+        d.state !== 'DISCONNECTED' &&
+        (d.link.address === rec.address ||
+          (rec.name && rec.name !== 'Unknown' && d.name === rec.name)));
+      if (alreadyLive || connectedAddrs.has(rec.address) || connecting === rec.address) continue;
       const dev = cachedDevice(rec.address)
         || cachedDeviceByName(rec.name)
         || granted.find((g) => g.id === rec.address || g.name === rec.name);
       if (dev) await attachBle(dev);
     }
-  }, [connectedAddrs, connecting, store, attachBle]);
+  }, [hub, connectedAddrs, connecting, store, attachBle]);
 
   // On mount (and once the store exists), bring remembered devices
   // back automatically.

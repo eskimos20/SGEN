@@ -7,7 +7,8 @@ import { getWorkoutRuntime } from '../workoutmode/WorkoutRuntime';
 import { WorkoutTimeline } from '../workoutmode/session/WorkoutTimeline';
 import { ErgSession } from '../workoutmode/session/ErgSession';
 import { SessionRecorder } from '../workoutmode/session/SessionRecorder';
-import { unlockAudio } from '../workoutmode/audio';
+import { unlockAudio, soundEnabled, setSoundEnabled } from '../workoutmode/audio';
+import { Volume2, VolumeX } from 'lucide-react';
 import DevicePanel from '../components/workoutmode/DevicePanel';
 import RideScreen from '../components/workoutmode/RideScreen';
 
@@ -31,6 +32,7 @@ const WorkoutMode = () => {
   const [sessionState, setSessionState] = useState({});
   const [saving, setSaving] = useState(false);
   const [savedResult, setSavedResult] = useState(null);
+  const [soundOn, setSoundOn] = useState(soundEnabled());
 
   const { telemetry, hub, store } = useMemo(
     () => getWorkoutRuntime(user?.username, api), [user?.username]);
@@ -210,6 +212,18 @@ const WorkoutMode = () => {
             <p className="text-gray-600 mt-1">Connect your trainer and ride today's scheduled workout</p>
           </div>
           <div className="flex items-center gap-1">
+            <button
+              onClick={() => {
+                const on = !soundOn;
+                setSoundEnabled(on);
+                setSoundOn(on);
+                if (on) unlockAudio();
+              }}
+              className="p-2 rounded-lg text-gray-500 hover:text-gray-900 hover:bg-white/70 transition mr-1"
+              title={soundOn ? 'Mute interval sounds' : 'Enable interval sounds'}
+            >
+              {soundOn ? <Volume2 size={18} /> : <VolumeX size={18} />}
+            </button>
             {steps.map((s, i) => (
               <div key={s.id} className="flex items-center">
                 {i > 0 && <div className={`w-6 sm:w-8 h-px mx-1 ${i <= stepIndex ? 'bg-primary-400' : 'bg-gray-300'}`} />}

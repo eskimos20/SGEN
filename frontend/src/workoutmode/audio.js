@@ -6,6 +6,17 @@
  */
 let ctx = null;
 
+// Persisted sound preference — survives reloads and navigation.
+const SOUND_KEY = 'sgen.workoutmode.sound';
+let enabled = (() => {
+  try { return localStorage.getItem(SOUND_KEY) !== 'off'; } catch (_) { return true; }
+})();
+export const soundEnabled = () => enabled;
+export const setSoundEnabled = (on) => {
+  enabled = on;
+  try { localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); } catch (_) { /* storage full/blocked */ }
+};
+
 const ac = () => {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
@@ -15,6 +26,7 @@ const ac = () => {
 export const unlockAudio = () => { try { ac(); } catch (_) { /* no WebAudio */ } };
 
 const tone = (freqHz, durationSec, peak = 0.18) => {
+  if (!enabled) return;
   try {
     const c = ac();
     const t = c.currentTime;
