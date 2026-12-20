@@ -73,7 +73,10 @@ const RideScreen = ({
 
   return (
     <div className={immersive ? 'h-full flex flex-col gap-2 p-2' : 'space-y-3 sm:space-y-4'}>
-      {/* Header */}
+      {/* Header — hidden in immersive mode: elapsed + ride status
+          float as a chip over the graph instead, so the bars keep
+          maximum height (critical in landscape). */}
+      {!immersive && (
       <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 flex items-center justify-between flex-shrink-0 ${immersive ? 'px-3 py-1.5' : 'px-4 py-2 sm:px-6 sm:py-3'}`}>
         <div className="min-w-0">
           <h2 className={`${immersive ? 'text-sm' : 'text-base sm:text-lg'} font-semibold text-gray-900 truncate`}>{workout.name}</h2>
@@ -100,6 +103,7 @@ const RideScreen = ({
           </button>
         </div>
       </div>
+      )}
 
       {/* Workout graph — flexes to fill leftover height in immersive
           mode so everything fits the viewport without scrolling. */}
@@ -117,6 +121,31 @@ const RideScreen = ({
             className="absolute inset-0 rounded-xl pointer-events-none z-10"
             style={{ backgroundColor: segZone?.color || '#3b82f6', animation: 'seg-flash 1.4s ease-out forwards' }}
           />
+        )}
+
+        {/* Immersive: elapsed + status chip floats over the graph's
+            top-left; the small X exits the ride — they replace the
+            hidden header card. */}
+        {immersive && session && !finished && (
+          <div className="absolute top-2 left-2 z-20 flex items-center bg-white/85 backdrop-blur-sm border border-gray-200 rounded-lg px-2.5 py-1 shadow-sm pointer-events-none">
+            <div className="text-lg font-bold tabular-nums text-gray-900 leading-tight">
+              {!sessionState.started ? (
+                <span className="text-xs font-semibold text-red-600 animate-pulse">Start Pedaling – </span>
+              ) : (paused || autoPaused) && (
+                <span className="text-xs font-semibold text-red-600 animate-pulse">Paused – </span>
+              )}
+              {fmt(elapsed)}
+            </div>
+          </div>
+        )}
+        {immersive && (
+          <button
+            onClick={onExit}
+            className="absolute top-2 right-2 z-20 p-1.5 bg-white/85 backdrop-blur-sm border border-gray-200 rounded-lg text-gray-500 hover:text-gray-900 shadow-sm"
+            title="Exit ride"
+          >
+            <X size={16} />
+          </button>
         )}
 
         {/* Segment progress strip */}
