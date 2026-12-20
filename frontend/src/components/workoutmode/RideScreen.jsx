@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Play, Pause, SkipForward, Minus, Plus, Square, Save, X, CheckCircle, ChevronRight } from 'lucide-react';
+import { Play, Pause, SkipForward, Minus, Plus, Square, Save, X, CheckCircle, ChevronRight, Heart, Zap, RotateCw, Gauge } from 'lucide-react';
 import WorkoutGraph from './WorkoutGraph';
 import { zoneColor } from '../../workoutmode/session/WorkoutTimeline';
 
@@ -16,6 +16,22 @@ const Tile = ({ label, value, unit, accent, sub, valueStyle, compact }) => (
       {value ?? '—'}<span className="text-xs font-normal text-gray-400 ml-1">{unit}</span>
     </div>
     {sub && <div className={`${compact ? 'text-[10px]' : 'text-[11px]'} text-gray-400 tabular-nums mt-0.5`}>{sub}</div>}
+  </div>
+);
+
+/** TrainingPeaks-style hero metric — huge current value with the
+ *  ride avg/max as a small line beneath. Immersive mode only. */
+const HeroTile = ({ icon: Icon, label, value, unit, avg, max, accent, valueStyle, big }) => (
+  <div className="bg-white border border-gray-200 rounded-xl text-center px-2 py-1.5 flex flex-col justify-center">
+    <div className="text-[10px] uppercase tracking-wider text-gray-400 font-medium flex items-center justify-center gap-1">
+      <Icon size={11} className={accent || 'text-gray-400'} /> {label}
+    </div>
+    <div className={`${big ? 'text-4xl landscape:text-5xl' : 'text-3xl landscape:text-4xl'} font-bold tabular-nums ${accent || 'text-gray-900'}`} style={valueStyle}>
+      {value ?? '—'}<span className="text-sm font-normal text-gray-400 ml-0.5">{unit}</span>
+    </div>
+    <div className="text-[10px] text-gray-400 tabular-nums">
+      {avg ?? '—'} / {max ?? '—'}<span className="ml-1">avg/max</span>
+    </div>
   </div>
 );
 
@@ -71,9 +87,12 @@ const RideScreen = ({
 
   const elapsed = sessionState.elapsedSec || 0;
 
+  const segLabel = (s) => s.label || (s.isRamp ? `Ramp ${s.startPct}→${s.endPct}%` : `${s.startPct}% FTP`);
+  const segWatts = (s) => Math.round(((s.startPct + s.endPct) / 2) * (workout.ftp || 200) / 100);
+
   return (
     <div
-      className={immersive ? 'h-full flex flex-col landscape:flex-row gap-2 p-2' : 'space-y-3 sm:space-y-4'}
+      className={immersive ? 'h-full flex flex-col gap-2 p-2' : 'space-y-3 sm:space-y-4'}
       style={immersive ? {
         // Android gesture nav sits on the screen edge in landscape —
         // keep content clear of it.
@@ -113,10 +132,94 @@ const RideScreen = ({
       </div>
       )}
 
+      {/* Immersive hero row — TrainingPeaks-style: three big metrics
+          (HR / POWER / CAD) with ride avg/max underneath, plus the
+          current-interval card on the right in landscape. */}
+      {immersive && (
+        <div className="flex gap-2 flex-shrink-0">
+          <div className="grid grid-cols-3 gap-2 flex-1">
+            <HeroTile icon={Heart} label="Heart Rate" value={telemetry.heartRate} unit="bpm" accent="text-red-600"
+              avg={telemetry.avgHeartRate} max={telemetry.maxHeartRate} />
+            <HeroTile icon={Zap} label="Power" value={telemetry.powerWatts != null ? Math.round(telemetry.powerWatts) : null} unit="W" big
+              valueStyle={powerZone ? { color: powerZone.color } : undefined}
+              avg={telemetry.avgPowerWatts} max={telemetry.maxPowerWatts} />
+            <HeroTile icon={RotateCw} label="Cadence" value={telemetry.cadenceRpm != null ? Math.round(telemetry.cadenceRpm) : null} unit="rpm"
+              avg={telemetry.avgCadenceRpm} max={telemetry.maxCadenceRpm} />
+          </div>
+          {/* Current-interval card — landscape only; the segment strip
+              under the graph carries this info in portrait. */}
+          <div className="hidden landscape:flex w-60 flex-col justify-center bg-white border border-gray-200 rounded-xl px-3 py-1.5 shadow-sm gap-0.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] uppercase tracking-wider text-gray-400 font-medium">Current Interval</span>
+              <span className="text-xs font-semibold" style={{ color: segZone?.color || '#3b82f6' }}>
+                {seg ? `${fmt(seg.duration)} @ ${segWatts(seg)}w` : '—'}
+              </span>
+            </div>
+            <div className="text-sm font-semibold text-gray-900 leading-tight">
+              {seg ? segLabel(seg) : 'Waiting to start'}
+              <span className="text-gray-400 font-normal ml-1.5 text-xs">
+                Target {sessionState.targetWatts ?? '—'} W{(sessionState.biasWatts ?? 0) !== 0 ? ` (${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts})` : ''}
+              </span>
+            </div>
+            <div className="flex justify-between text-[11px] text-gray-500 tabular-nums">
+              <span>{fmt(Math.max(0, segElapsed))} elapsed</span>
+              <span>{fmt(Math.max(0, sessionState.segmentRemainingSec ?? 0))} left</span>
+            </div>
+            <div className="flex justify-between text-[11px] text-gray-500 tabular-nums border-t border-gray-100 pt-0.5">
+              <span className="flex items-center gap-0.5"><Heart size={10} className="text-red-500" /> {telemetry.avgHeartRate ?? '—'}</span>
+              <span className="flex items-center gap-0.5"><Zap size={10} className="text-yellow-500" /> {telemetry.avgPowerWatts ?? '—'}w</span>
+              <span className="flex items-center gap-0.5"><RotateCw size={10} /> {telemetry.avgCadenceRpm ?? '—'}</span>
+              <span className="flex items-center gap-0.5"><Gauge size={10} /> {telemetry.speedKmh != null ? Math.round(telemetry.speedKmh * 10) / 10 : '—'}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Landscape row: workout segment list + graph side by side.
+          `contents` keeps the wrapper transparent in portrait and in
+          the normal (non-immersive) layout. */}
+      <div className={immersive
+        ? 'contents landscape:flex landscape:flex-1 landscape:min-h-0 landscape:gap-2'
+        : 'contents'}>
+      {/* Segment list — landscape only, TrainingPeaks-style step
+          column with the live step highlighted. */}
+      {immersive && (
+        <aside className="hidden landscape:flex w-36 flex-col bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+          <div className="px-2 py-1.5 text-[9px] uppercase tracking-wider text-gray-400 font-medium border-b border-gray-100 flex justify-between flex-shrink-0">
+            <span>Workout</span>
+            <span className="tabular-nums">{segIdx >= 0 ? `${segIdx + 1}/` : ''}{segments.length}</span>
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            {segments.map((s, i) => {
+              const mid = (s.startPct + s.endPct) / 2;
+              const { color } = zoneColor(mid);
+              const done = i < segIdx;
+              const active = i === segIdx;
+              return (
+                <div
+                  key={i}
+                  className={`flex items-center gap-1 px-1.5 py-1 border-l-[3px] text-[10px] ${
+                    active ? 'bg-gray-50 font-semibold' : done ? 'opacity-40' : ''
+                  }`}
+                  style={{ borderLeftColor: color }}
+                >
+                  <span className="tabular-nums text-gray-400 w-7 flex-shrink-0">{fmt(s.duration)}</span>
+                  <span className="truncate flex-1" style={{ color: active || !done ? color : '#9ca3af' }}>{segLabel(s)}</span>
+                  <span className="tabular-nums text-gray-500 flex-shrink-0">{segWatts(s)}w</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="px-2 py-1 border-t border-gray-100 text-[9px] text-gray-400 tabular-nums flex justify-between flex-shrink-0">
+            <span>Remaining</span>
+            <span>{fmt(Math.max(0, (workout.timeline.totalSec || 0) - elapsedF))}</span>
+          </div>
+        </aside>
+      )}
+
       {/* Workout graph — portrait gets a fixed share of the height so
-          it can't swallow the tiles; landscape goes two-column with
-          the graph taking the wide left side. */}
-      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'h-[35%] landscape:h-auto landscape:flex-[2.2] landscape:min-w-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
+          it can't swallow the tiles; landscape it fills the column. */}
+      <div className={`bg-white rounded-xl sm:shadow-sm border border-gray-200 relative overflow-hidden ${immersive ? 'h-[32%] landscape:h-auto landscape:flex-1 landscape:min-w-0 flex flex-col p-2' : 'p-3 sm:p-4'}`}>
         <div className={immersive ? 'flex-1 min-h-0' : undefined}>
           <WorkoutGraph timeline={workout.timeline} elapsedSec={elapsedF} biasWatts={sessionState.biasWatts ?? 0} fill={immersive} />
         </div>
@@ -193,21 +296,18 @@ const RideScreen = ({
           </div>
         )}
       </div>
+      </div>
 
-
-      {/* Landscape: tiles + controls form the right column beside the
-          graph. `contents` keeps this wrapper transparent in portrait
-          and non-immersive layouts. */}
-      <div className={immersive
-        ? 'contents landscape:flex landscape:flex-col landscape:flex-1 landscape:gap-2 landscape:min-w-0'
-        : 'contents'}>
+      {/* Tiles + controls stay as column items — `contents` keeps
+          this wrapper transparent in every layout. */}
+      <div className="contents">
 
       {/* Telemetry tiles — Power lives here in its zone color, with
           %FTP + zone as the subline (was a separate hero block).
-          Immersive: 4×2 portrait / 2×4 landscape, stretching to fill
-          the space the graph leaves. */}
+          Immersive: portrait 4×2 stretching to fill; landscape hides
+          them — the hero row + interval card carry the same data. */}
       <div className={immersive
-        ? 'grid grid-cols-4 grid-rows-2 landscape:grid-cols-2 landscape:grid-rows-4 gap-1.5 flex-1 min-h-0'
+        ? 'grid grid-cols-4 grid-rows-2 gap-1.5 flex-1 min-h-0 landscape:hidden'
         : 'grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 landscape:grid-cols-8 gap-2 sm:gap-3'}>
         <Tile compact={immersive} label="Target" value={sessionState.targetWatts ?? '—'} unit="W" accent="text-primary-600"
           sub={(sessionState.biasWatts ?? 0) !== 0 ? `bias ${sessionState.biasWatts > 0 ? '+' : ''}${sessionState.biasWatts} W` : null} />

@@ -21,6 +21,10 @@ export class TelemetryStore extends EventTarget {
       avgPowerWatts: null,
       avgHeartRate: null,
       avgCadenceRpm: null,
+      /** Whole-ride maxima, refreshed per sample. */
+      maxPowerWatts: null,
+      maxHeartRate: null,
+      maxCadenceRpm: null,
       /** Timestamp of the last device-reported power/cadence — the
        *  ride clock ignores metrics older than a few seconds so stale
        *  values can't fake pedaling. */
@@ -55,16 +59,19 @@ export class TelemetryStore extends EventTarget {
       this.#powerSum += sample.power;
       this.#powerN += 1;
       this.state.avgPowerWatts = Math.round(this.#powerSum / this.#powerN);
+      this.state.maxPowerWatts = Math.max(this.state.maxPowerWatts ?? 0, Math.round(sample.power));
     }
     if ((sample.hr ?? 0) > 0) {
       this.#hrSum += sample.hr;
       this.#hrN += 1;
       this.state.avgHeartRate = Math.round(this.#hrSum / this.#hrN);
+      this.state.maxHeartRate = Math.max(this.state.maxHeartRate ?? 0, Math.round(sample.hr));
     }
     if ((sample.cadence ?? 0) > 0) {
       this.#cadSum += sample.cadence;
       this.#cadN += 1;
       this.state.avgCadenceRpm = Math.round(this.#cadSum / this.#cadN);
+      this.state.maxCadenceRpm = Math.max(this.state.maxCadenceRpm ?? 0, Math.round(sample.cadence));
     }
   }
 
@@ -72,7 +79,9 @@ export class TelemetryStore extends EventTarget {
     this.state = {
       powerWatts: null, cadenceRpm: null, speedKmh: null, heartRate: null,
       distanceMeters: null, resistance: null, targetWatts: null, ergBiasWatts: 0,
-      avgPowerWatts: null, avgHeartRate: null, avgCadenceRpm: null, lastMetricsMs: 0,
+      avgPowerWatts: null, avgHeartRate: null, avgCadenceRpm: null,
+      maxPowerWatts: null, maxHeartRate: null, maxCadenceRpm: null,
+      lastMetricsMs: 0,
     };
     this.samples = [];
     this.#powerSum = 0;
