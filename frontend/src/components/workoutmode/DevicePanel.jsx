@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Bluetooth, Trash2, Zap, Heart, Gamepad2, Bike, Loader2, Radio, SignalHigh, SignalMedium, SignalLow } from 'lucide-react';
 import { WebBleLink, webBleSupported, requestDevice, grantedDevices, leScanSupported, startInlineScan, cachedDevice, cachedDeviceByName } from '../../workoutmode/transport/WebBleLink';
+import { CapacitorBleLink, nativeBleSupported, startNativeScan } from '../../workoutmode/transport/CapacitorBleLink';
 import { OPTIONAL_SERVICES } from '../../workoutmode/protocol/BleIds';
 import { classifyDevice } from '../../workoutmode/devices/DeviceClassifier';
 import { flattenSteps, calculateWorkoutMetrics } from '../../utils/workoutUtils';
@@ -88,6 +89,10 @@ const DeviceRow = ({ d, connected, showConnect, busy, onConnect, onForget }) => 
  * DevicePanel — GearLink-style device list over Web Bluetooth:
  * scan + connect, connected roster, remembered devices.
  */
+/** On the native app BLE goes through the Capacitor plugin — Web
+ *  Bluetooth doesn't exist inside the WebView. */
+const IS_NATIVE = nativeBleSupported();
+
 const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, athleteProfile, indoorFtp = 200 }) => {
   const [devices, setDevices] = useState([]);
   const [paired, setPaired] = useState(store?.list() || []);
@@ -97,8 +102,8 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
   const [found, setFound] = useState([]);           // inline scan hits
   const scanRef = useRef(null);
 
-  const bleOk = webBleSupported();
-  const inlineScan = leScanSupported();
+  const bleOk = IS_NATIVE || webBleSupported();
+  const inlineScan = IS_NATIVE || leScanSupported();
 
   useEffect(() => {
     const onDevices = (e) => setDevices(e.detail);
@@ -129,12 +134,13 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     setError(null);
     let link;
     try {
-      link = new WebBleLink(device, manufacturerByte);
+      link = device.native ? new CapacitorBleLink(device) : new WebBleLink(device, manufacturerByte);
       await link.connect();
       await hub.attach(link, riderWeightKg);
       await store?.remember({
         address: device.id, name: device.name || 'Unknown',
-        role: hub.devices.get(device.id)?.role || 'unknown', transport: 'webble',
+        role: hub.devices.get(device.id)?.role || 'unknown',
+        transport: device.native ? 'capacitor' : 'webble',
       });
       setPaired(store?.list() || []);
     } catch (e) {
@@ -165,7 +171,8 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     setFound([]);
     setScanning(true);
     try {
-      scanRef.current = await startInlineScan(OPTIONAL_SERVICES, (hit) => {
+      const starter = IS_NATIVE ? startNativeScan : startInlineScan;
+      scanRef.current = await starter(OPTIONAL_SERVICES, (hit) => {
         setFound((prev) => {
           const next = prev.filter((p) => p.device.id !== hit.device.id);
           next.push(hit);
@@ -201,7 +208,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
    * a one-click name-filtered Connect).
    */
   const reconnectGranted = useCallback(async () => {
-    const granted = await grantedDevices();
+    const granted = IS_NATIVE ? [] : await grantedDevices();
     for (const rec of store?.list() || []) {
       // The hub is the live truth — React state may lag a render, and
       // Chrome can mint a new device.id, so match on name as well.
@@ -212,6 +219,11 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
         (d.link.address === rec.address ||
           (rec.name && rec.name !== 'Unknown' && d.name === rec.name)));
       if (alreadyLive || connectedAddrs.has(rec.address) || connecting === rec.address) continue;
+      // Native: deviceId is the stable MAC — connect directly.
+      if (IS_NATIVE) {
+        await attachBle({ id: rec.address, name: rec.name, native: true });
+        continue;
+      }
       const dev = cachedDevice(rec.address)
         || cachedDeviceByName(rec.name)
         || granted.find((g) => g.id === rec.address || g.name === rec.name);
@@ -241,6 +253,12 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     setConnecting(rec.address);
     setError(null);
     try {
+      // Native: deviceId is the stable MAC — connect directly, no
+      // grant dance needed.
+      if (IS_NATIVE) {
+        await attachBle({ id: rec.address, name: rec.name, native: true });
+        return;
+      }
       const granted = await grantedDevices();
       const dev = cachedDevice(rec.address)
         || cachedDeviceByName(rec.name)
@@ -271,7 +289,12 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     // row — Chrome re-mints device.id between sessions so there can
     // be several grants under different ids for the same physical
     // device. Without this the native chooser keeps tagging the
-    // device as "Paired" and auto-connect can resurrect it.
+    // device as "Paired" and auto-connect can resurrect it. (The
+    // Capacitor plugin has no grant list — skipped on native.)
+    if (IS_NATIVE) {
+      setPaired(store?.list() || []);
+      return;
+    }
     try {
       const grants = await grantedDevices();
       for (const g of grants) {
