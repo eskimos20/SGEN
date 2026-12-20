@@ -20,7 +20,13 @@
     </style>
 
 
+    <!-- This is the theme the activity actually lives under (set in
+         the manifest) — Theme.SplashScreen is only the launch look.
+         Kill its title bar and the status bar here too. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:background">@drawable/splash</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
     </style>
 </resources>
