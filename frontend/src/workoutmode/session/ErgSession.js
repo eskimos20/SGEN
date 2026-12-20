@@ -128,12 +128,12 @@ export class ErgSession extends EventTarget {
         await this.trainer.sendErgTargetPower(target);
         return;
       }
-      const steps = 4;
+      const steps = 10;
       for (let i = 1; i <= steps; i++) {
         if (gen !== this.smoothGen || !this.trainer) return;
         await this.trainer.sendErgTargetPower(
           Math.round(from + (target - from) * (i / steps)));
-        if (i < steps) await new Promise((r) => setTimeout(r, 250));
+        if (i < steps) await new Promise((r) => setTimeout(r, 100));
       }
     } catch (_) { /* trainer may drop — the next tick retries */ }
   }
