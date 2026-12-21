@@ -204,6 +204,34 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     return { startMin, endMin };
   };
 
+  // Table rows: work intervals in time order with RECOVERY rows for the
+  // gaps between them — the same split Intervals.icu creates on save.
+  const tableRows = () => {
+    if (!efforts?.length) return [];
+    const values = searchType === 'watts' ? powerData : hrData;
+    const timeAt = i => timeData[i] ?? (timeData.at(-1) || 0) + 1;
+    const avg = (from, to) => {
+      const v = values.slice(from, to).filter(x => x > 0);
+      return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+    };
+    const sorted = efforts.map((effort, idx) => ({ ...effort, idx }))
+      .sort((a, b) => a.start_index - b.start_index);
+    const rows = [];
+    sorted.forEach((work, i) => {
+      const prev = sorted[i - 1];
+      if (prev && work.start_index > prev.end_index) {
+        rows.push({
+          recovery: true,
+          start_index: prev.end_index,
+          average: avg(prev.end_index, work.start_index),
+          duration: Math.round(timeAt(work.start_index) - timeAt(prev.end_index))
+        });
+      }
+      rows.push(work);
+    });
+    return rows;
+  };
+
   const EFFORT_COLORS = [
     'rgba(34, 197, 94, 0.30)',
     'rgba(249, 115, 22, 0.30)',
@@ -513,19 +541,25 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
                   </tr>
                 </thead>
                 <tbody>
-                  {efforts.map((effort, idx) => {
+                  {tableRows().map((effort) => {
                     const startTimeSec = timeData[effort.start_index] || 0;
+                    const { idx, recovery } = effort;
                     return (
-                      <tr key={idx} className="border-b border-gray-100 last:border-b-0">
+                      <tr key={`${recovery ? 'r' : 'w'}${effort.start_index}`}
+                        className={`border-b border-gray-100 last:border-b-0 ${recovery ? 'bg-gray-50/70 text-gray-400' : ''}`}>
                         <td className="py-1.5 px-2">
-                          <span
-                            className="inline-flex items-center justify-center w-5 h-5 rounded text-white text-[10px] font-bold"
-                            style={{ backgroundColor: EFFORT_COLORS[idx % EFFORT_COLORS.length].replace('0.25', '0.7') }}
-                          >
-                            {idx + 1}
-                          </span>
+                          {recovery ? (
+                            <span className="text-[10px] font-medium uppercase tracking-wide text-gray-400">Recovery</span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center justify-center w-5 h-5 rounded text-white text-[10px] font-bold"
+                              style={{ backgroundColor: EFFORT_COLORS[idx % EFFORT_COLORS.length].replace('0.30', '0.85') }}
+                            >
+                              {idx + 1}
+                            </span>
+                          )}
                         </td>
-                        <td className="py-1.5 px-2 text-right font-semibold text-gray-900">
+                        <td className={`py-1.5 px-2 text-right ${recovery ? 'text-gray-500' : 'font-semibold text-gray-900'}`}>
                           {Math.round(effort.average)}
                         </td>
                         <td className="py-1.5 px-2 text-right text-gray-500">
