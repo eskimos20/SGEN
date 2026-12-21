@@ -105,10 +105,40 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
   const [connecting, setConnecting] = useState(null);
   const [error, setError] = useState(null);
   const [found, setFound] = useState([]);           // inline scan hits
+  const [adapterReady, setAdapterReady] = useState(true);
   const scanRef = useRef(null);
 
   const bleOk = IS_NATIVE || webBleSupported();
   const inlineScan = IS_NATIVE || leScanSupported();
+
+  /** Why navigator.bluetooth is missing — pick the hint that matches
+   *  the actual blocker instead of blaming the browser:
+   *   - insecure context (http:// on a LAN) hides the API entirely
+   *   - on Linux every Chromium build gates Web Bluetooth behind the
+   *     Experimental Web Platform features flag */
+  const bleBlocker = (() => {
+    if (bleOk) return null;
+    if (typeof window !== 'undefined' && !window.isSecureContext) return 'insecure';
+    const ua = navigator.userAgent || '';
+    const platform = navigator.userAgentData?.platform || ua;
+    if (/linux/i.test(platform) && !/android/i.test(ua)) return 'linux-flag';
+    return 'unsupported';
+  })();
+
+  // navigator.bluetooth exists even with the adapter off/missing —
+  // getAvailability() (and its change event) tells the real state.
+  useEffect(() => {
+    if (IS_NATIVE || !webBleSupported() || !navigator.bluetooth.getAvailability) return;
+    let alive = true;
+    const update = (v) => { if (alive) setAdapterReady(v); };
+    navigator.bluetooth.getAvailability().then(update).catch(() => {});
+    const onChange = (e) => update(e.value);
+    navigator.bluetooth.addEventListener('availabilitychanged', onChange);
+    return () => {
+      alive = false;
+      navigator.bluetooth.removeEventListener('availabilitychanged', onChange);
+    };
+  }, []);
 
   useEffect(() => {
     const onDevices = (e) => setDevices(e.detail);
@@ -361,7 +391,24 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {!bleOk && (
+      {bleBlocker === 'insecure' && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-800 text-sm">
+          Web Bluetooth needs a secure context — open this page over <strong>HTTPS</strong> (or on localhost)
+          to connect your trainer, Zwift Click/Play and sensors.
+        </div>
+      )}
+      {bleBlocker === 'linux-flag' && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-800 text-sm">
+          On Linux, Chrome keeps Web Bluetooth behind a flag — enable <strong>Experimental Web Platform
+          features</strong> in <code>chrome://flags</code>, restart the browser and reload this page.
+        </div>
+      )}
+      {bleOk && !adapterReady && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-800 text-sm">
+          No Bluetooth adapter found — turn Bluetooth on (and make sure BlueZ is running on Linux), then reload.
+        </div>
+      )}
+      {bleBlocker === 'unsupported' && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-800 text-sm">
           Web Bluetooth is unavailable in this browser. Use <strong>Chrome or Edge over HTTPS</strong> to connect
           your trainer, Zwift Click/Play and sensors directly from the page.
