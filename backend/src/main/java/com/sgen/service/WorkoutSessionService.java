@@ -123,16 +123,25 @@ public class WorkoutSessionService {
      * and auto-fills uncovered ranges with RECOVERY rows.
      */
     private void writeIntervals(Long userId, String username, String activityId, JsonNode body) {
-        int lastSec = 0;
-        for (JsonNode s : body.path("samples")) lastSec = Math.max(lastSec, s.path("sec").asInt());
-        if (lastSec <= 0 || !body.path("segments").isArray()) return;
+        // The samples' sec values are workout-clock seconds, which can
+        // skip ahead (skipSegment) or diverge from array position —
+        // map segment boundaries to real stream indexes by looking the
+        // second up, never by assuming sec == index.
+        java.util.List<Integer> secs = new java.util.ArrayList<>(body.path("samples").size());
+        for (JsonNode s : body.path("samples")) secs.add(s.path("sec").asInt());
+        if (secs.isEmpty() || !body.path("segments").isArray()) return;
 
         List<java.util.Map<String, Object>> intervals = new java.util.ArrayList<>();
+        int scanFrom = 0;
         for (JsonNode seg : body.path("segments")) {
             if ("RECOVERY".equals(seg.path("type").asText(""))) continue;
-            int sIdx = Math.max(0, seg.path("startSec").asInt(0));
-            int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec + 1);
-            if (eIdx <= sIdx) continue;
+            int sIdx = firstIndexAtOrAfter(secs, seg.path("startSec").asInt(0), scanFrom);
+            int eIdx = firstIndexAtOrAfter(secs, seg.path("endSec").asInt(0),
+                    sIdx < 0 ? scanFrom : sIdx);
+            if (sIdx < 0) break;                       // starts past the recording
+            if (eIdx < 0) eIdx = secs.size();          // ran to the last sample
+            if (eIdx <= sIdx) continue;                // skipped segment — never ridden
+            scanFrom = eIdx;
             java.util.Map<String, Object> iv = new java.util.HashMap<>();
             iv.put("start_index", sIdx);
             iv.put("end_index", eIdx);
@@ -148,24 +157,43 @@ public class WorkoutSessionService {
         // All-easy ride — nothing to write upstream (Intervals shows
         // its own single recovery row anyway), but mirror the timeline
         // locally so the SGEN calendar renders the segment breakdown.
-        mirrorEasyRide(userId, activityId, body, lastSec);
+        mirrorEasyRide(userId, activityId, body, secs);
+    }
+
+    /**
+     * First array position whose sample sec is >= the given workout
+     * second, scanning forward from a previous match (secs ascend).
+     * -1 when every remaining sample predates the second.
+     */
+    private static int firstIndexAtOrAfter(java.util.List<Integer> secs, int sec, int from) {
+        for (int i = Math.max(0, from); i < secs.size(); i++) {
+            if (secs.get(i) >= sec) return i;
+        }
+        return -1;
     }
 
     /** Build RECOVERY interval rows (one per ridden segment, with avg
      *  stats folded in from the samples) into the local mirror. */
-    private void mirrorEasyRide(Long userId, String activityId, JsonNode body, int lastSec) {
+    private void mirrorEasyRide(Long userId, String activityId, JsonNode body,
+                                java.util.List<Integer> secs) {
         if (!garminClientFactory.isConnected(userId)) return;
         try {
             var ints = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            int scanFrom = 0;
             for (JsonNode seg : body.path("segments")) {
-                int sIdx = Math.max(0, seg.path("startSec").asInt(0));
-                int eIdx = Math.min(seg.path("endSec").asInt(0), lastSec + 1);
+                int sSec = seg.path("startSec").asInt(0);
+                int eSec = seg.path("endSec").asInt(0);
+                int sIdx = firstIndexAtOrAfter(secs, sSec, scanFrom);
+                int eIdx = firstIndexAtOrAfter(secs, eSec, sIdx < 0 ? scanFrom : sIdx);
+                if (sIdx < 0) break;
+                if (eIdx < 0) eIdx = secs.size();
                 if (eIdx <= sIdx) continue;
+                scanFrom = eIdx;
                 int n = 0, hrN = 0;
                 double wSum = 0, wMax = 0, hrSum = 0;
                 for (JsonNode s : body.path("samples")) {
                     int sec = s.path("sec").asInt();
-                    if (sec < sIdx || sec >= eIdx) continue;
+                    if (sec < sSec || sec >= eSec) continue;
                     double w = s.path("power").asDouble(0);
                     if (w > 0) { wSum += w; wMax = Math.max(wMax, w); n++; }
                     int hr = s.path("hr").asInt(0);
