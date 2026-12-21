@@ -1,7 +1,7 @@
 {
   "name": "sgen-frontend",
   "private": true,
-  "version": "5.2.27",
+  "version": "5.2.28",
   "type": "module",
   "scripts": {
     "dev": "vite",

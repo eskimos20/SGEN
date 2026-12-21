@@ -132,17 +132,19 @@ const EventDetailModal = ({
     setSaveError('');
     try {
       const feedback = {};
-      if (editName !== selectedEvent.name) feedback.name = editName;
-      if (editRpe !== null) feedback.icu_rpe = editRpe;
-      if (editFeel !== null) feedback.feel = editFeel;
-      if (editLoad !== null) feedback.icu_training_load = editLoad;
+      if (editName !== (selectedEvent.name || '')) feedback.name = editName;
+      if (editRpe !== null && editRpe !== selectedEvent.icu_rpe) feedback.icu_rpe = editRpe;
+      if (editFeel !== null && editFeel !== selectedEvent.feel) feedback.feel = editFeel;
+      if (editLoad !== null && editLoad !== selectedEvent.icu_training_load) feedback.icu_training_load = editLoad;
       if (editDescription !== (selectedEvent.description || '')) feedback.description = editDescription;
       if (selectedEvent.isCompleted && editType && editType !== selectedEvent.type) feedback.type = editType;
 
       // Different API endpoints for completed activities vs planned events
       if (selectedEvent.isCompleted) {
         // Persist to backend for completed activities
-        await api.put(`/statistics/activity/${selectedEvent.id}/feedback`, feedback);
+        if (Object.keys(feedback).length) {
+          await api.put(`/statistics/activity/${selectedEvent.id}/feedback`, feedback);
+        }
         
         // Update gear if changed
         if (editGearId && editGearId !== selectedEvent.gear?.id) {
@@ -182,15 +184,20 @@ const EventDetailModal = ({
         const params = searchDuration ? { searchDuration } : {};
         
         const intervalResponse = await api.put(`/statistics/activity/${selectedEvent.id}/intervals`, pendingIntervals, { params });
-        findIntervalsRef.current?.clearEfforts();
-
         // Update activityDetails locally with the response (contains all intervals including RECOVERY)
-        if (setActivityDetails && intervalResponse.data) {
+        const intervals = Array.isArray(intervalResponse.data) ? intervalResponse.data : intervalResponse.data?.icu_intervals;
+        if (!Array.isArray(intervals)) {
+          setSaveError('No updated intervals received. Check the activity before retrying.');
+          return;
+        }
+        findIntervalsRef.current?.clearEfforts();
+        if (setActivityDetails) {
           setActivityDetails(prev => ({
             ...prev,
+            activity: { ...prev?.activity, icu_intervals: intervals },
             intervals: {
               ...(prev?.intervals || {}),
-              icu_intervals: Array.isArray(intervalResponse.data) ? intervalResponse.data : (intervalResponse.data.icu_intervals || prev?.intervals?.icu_intervals)
+              icu_intervals: intervals
             }
           }));
         }
@@ -440,7 +447,9 @@ const EventDetailModal = ({
               {/* Find Intervals */}
               {activityDetails?.streams && (
                 <FindIntervalsPanel
+                  key={selectedEvent.id}
                   ref={findIntervalsRef}
+                  activity={{ ...selectedEvent, ...activityDetails.activity }}
                   activityId={selectedEvent.id}
                   streams={activityDetails.streams}
                 />

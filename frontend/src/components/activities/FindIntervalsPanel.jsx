@@ -4,11 +4,19 @@ import NumberInput from '../shared/NumberInput';
 import RangeSlider from '../ui/RangeSlider';
 import { ComposedChart, Area, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, ReferenceArea } from 'recharts';
 import api from '../../api/axios';
+import { useCalendar } from '../../context/CalendarContext';
+import { availablePlans, plannedIntervals } from '../../utils/plannedIntervals';
 
 const intervalCls = "w-20 px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm text-center";
 const durationCls = "w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm text-center";
 
-const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
+const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) => {
+  const { calendarEvents } = useCalendar();
+  const plans = String(activityId).startsWith('garmin_') ? [] : availablePlans(activity, calendarEvents);
+  const [planId, setPlanId] = useState('');
+  const [offset, setOffset] = useState('0');
+  const [preview, setPreview] = useState(null);
+  const plan = plans.find(p => String(p.id) === planId) || (!planId && plans.length === 1 ? plans[0] : null);
   const [isOpen, setIsOpen] = useState(false);
   const [searchType, setSearchType] = useState('watts');
   const [durationMinutes, setDurationMinutes] = useState(5);
@@ -48,10 +56,23 @@ const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
     else if (hasPower) setSearchType('watts');
   }, [hasPower, hasHR]);
 
-  // Expose methods to parent via ref
+  const previewPlan = () => {
+    setError(null);
+    setEfforts(null);
+    try {
+      setPreview(plannedIntervals(plan.workout_doc.steps, timeData, offset === '' ? NaN : Number(offset)));
+    } catch (err) {
+      setPreview(null);
+      setError(err.message);
+    }
+  };
+
+  // Intervals.icu creates recovery rows from the gaps between work intervals.
+  const work = preview?.filter(row => row.type === 'WORK');
   useImperativeHandle(ref, () => ({
-    hasPendingEfforts: () => !!(efforts && efforts.length > 0),
+    hasPendingEfforts: () => !!(work?.length || efforts?.length),
     getPendingPayload: () => {
+      if (preview) return work.length ? work : null;
       if (!efforts || efforts.length === 0) return null;
       return efforts.map((effort, idx) => ({
         start_index: effort.start_index,
@@ -60,8 +81,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
         label: `${searchType === 'watts' ? 'Power' : 'HR'} #${idx + 1}`
       }));
     },
-    getSearchDuration: () => (durationMinutes || 0) * 60 + (durationSeconds || 0),
-    clearEfforts: () => setEfforts(null)
+    getSearchDuration: () => preview ? null : (durationMinutes || 0) * 60 + (durationSeconds || 0),
+    clearEfforts: () => { setEfforts(null); setPreview(null); }
   }));
 
   // Filter out overlapping efforts - keep only non-overlapping intervals
@@ -82,6 +103,7 @@ const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
   };
 
   const handleSearch = async () => {
+    setPreview(null);
     setIsSearching(true);
     setError(null);
     setEfforts(null);
@@ -214,6 +236,50 @@ const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
 
       {isOpen && (
         <div className="mt-3 space-y-3">
+          {plans.length > 0 && (
+            <div className="rounded-lg border border-blue-200 bg-white p-3 space-y-2 text-xs text-gray-700">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="flex-1 min-w-0">Planned workout
+                  <select value={plan?.id ?? ''} onChange={e => { setPlanId(e.target.value); setPreview(null); setError(null); }}
+                    className="block mt-1 w-full rounded-lg border border-gray-300 bg-white p-2">
+                    {!plan && <option value="">Select a workout</option>}
+                    {plans.map(p => <option key={p.id} value={p.id}>{p.name || `Workout ${p.id}`}</option>)}
+                  </select>
+                </label>
+                <label>Start offset (s)
+                  <input type="number" min="0" step="1" value={offset}
+                    onChange={e => { setOffset(e.target.value); setPreview(null); setError(null); }}
+                    className="block mt-1 w-24 rounded-lg border border-gray-300 p-2" />
+                </label>
+                <button type="button" disabled={!plan || isSearching}
+                  onClick={() => preview ? setPreview(null) : previewPlan()}
+                  className="rounded-lg bg-blue-600 px-3 py-2 font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+                  {preview ? 'Discard preview' : 'Apply planned intervals'}
+                </button>
+              </div>
+              {preview ? (
+                <>
+                  <p>Review each step. Click Work or Recovery to change its role.</p>
+                  <div className="max-h-44 overflow-y-auto divide-y divide-gray-100 tabular-nums">
+                    {preview.map((row, i) => (
+                      <div key={row.start_index} className="flex items-center gap-2 py-1">
+                        <span className="w-6 text-gray-400">{i + 1}</span>
+                        <span className="flex-1">{formatDurationLabel(timeData[row.start_index])} - {formatDurationLabel(timeData[row.end_index] ?? timeData.at(-1) + 1)}</span>
+                        <button type="button" onClick={() => setPreview(rows => rows.map((r, j) => j !== i ? r :
+                          { ...r, type: r.type === 'WORK' ? 'RECOVERY' : 'WORK' }))}
+                          className={`w-20 rounded py-1 ${row.type === 'WORK' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100'}`}>
+                          {row.type === 'WORK' ? 'Work' : 'Recovery'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="font-medium text-blue-800">{work.length
+                    ? `Save replaces intervals in SGEN and Intervals.icu with ${work.length} work intervals. Gaps become recovery. Recorded data stays unchanged.`
+                    : 'No intervals will be replaced. Mark at least one step as Work.'}</p>
+                </>
+              ) : <p>Preview step times using the recorded data. No target watts are applied.</p>}
+            </div>
+          )}
           {/* Search by stream type + Activity range slider */}
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
             <div className="flex-shrink-0">
@@ -422,6 +488,12 @@ const FindIntervalsPanel = forwardRef(({ activityId, streams }, ref) => {
                           fill="rgba(71, 85, 105, 0.35)"
                         />
                       )}
+                      {work?.map(row => (
+                        <ReferenceArea key={row.start_index} yAxisId={searchType}
+                          x1={timeData[row.start_index] / 60}
+                          x2={(timeData[row.end_index] ?? timeData.at(-1) + 1) / 60}
+                          fill="#2563eb" fillOpacity={0.18} />
+                      ))}
                       {efforts?.map((effort, idx) => {
                         const { startMin, endMin } = getEffortTimeRange(effort, idx, efforts);
                         return (
