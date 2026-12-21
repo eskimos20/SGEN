@@ -233,7 +233,11 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     }
   }, [attachBle]);
 
-  /** Inline scan — devices stream into the list, no browser picker. */
+  /** Inline scan — devices stream into the list, no browser picker.
+   *  If requestLEScan just proved unusable (the Linux permission
+   *  prompt that always "cancels"), fall back to the requestDevice
+   *  picker for this click; future clicks take the picker path
+   *  directly since leScanSupported() now returns false. */
   const startScan = useCallback(async () => {
     setError(null);
     setFound([]);
@@ -249,9 +253,13 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
       });
     } catch (e) {
       setScanning(false);
+      if (!IS_NATIVE && !leScanSupported()) {
+        await scanBle();
+        return;
+      }
       setError(e.message || 'Scan failed');
     }
-  }, []);
+  }, [scanBle]);
 
   const stopScan = useCallback(() => {
     scanRef.current?.stop();

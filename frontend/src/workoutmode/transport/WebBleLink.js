@@ -231,9 +231,17 @@ export async function requestDevice(optionalServices, filters = null) {
   return device;
 }
 
+/**
+ * Set once a requestLEScan permission prompt resolves as canceled.
+ * Linux's old permissions backend can't grant scan access at all —
+ * the prompt fails no matter what the user picks — so after one
+ * denial we stop offering inline scan and use the picker instead.
+ */
+let leScanBroken = false;
+
 /** Chrome supports inline scanning without the native picker. */
 export const leScanSupported = () =>
-  webBleSupported() && typeof navigator.bluetooth.requestLEScan === 'function';
+  !leScanBroken && webBleSupported() && typeof navigator.bluetooth.requestLEScan === 'function';
 
 /**
  * Inline scan — delivers advertisement events instead of opening the
@@ -255,11 +263,20 @@ export async function startInlineScan(optionalServices, onDevice) {
     });
   };
   navigator.bluetooth.addEventListener('advertisementreceived', handler);
-  const scan = await navigator.bluetooth.requestLEScan({
-    acceptAllAdvertisements: true,
-    keepRepeatedDevices: false,
-    optionalServices,
-  });
+  let scan;
+  try {
+    scan = await navigator.bluetooth.requestLEScan({
+      acceptAllAdvertisements: true,
+      keepRepeatedDevices: false,
+      optionalServices,
+    });
+  } catch (e) {
+    navigator.bluetooth.removeEventListener('advertisementreceived', handler);
+    // A denied scan permission never becomes grantable on retry —
+    // remember it so leScanSupported() routes future scans to the picker.
+    if (e.name === 'NotAllowedError' || /canceled|denied/i.test(e.message || '')) leScanBroken = true;
+    throw e;
+  }
   return {
     stop() {
       navigator.bluetooth.removeEventListener('advertisementreceived', handler);
