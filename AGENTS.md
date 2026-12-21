@@ -86,3 +86,13 @@
   otherwise old import counts and CTL/ATL survive a disconnect.
 - `garmin_activity_streams`/`garmin_activity_intervals` are keyed by
   `garmin_activities.id` — delete children before the parent rows.
+
+## Intervals.icu interval writes
+
+- `PUT /api/v1/activity/{id}/intervals` turns every submitted interval into
+  WORK — a RECOVERY `type` is ignored. Send only work ranges; Intervals fills
+  all uncovered time (including warm-up/cool-down) with RECOVERY rows.
+  `end_index` is exclusive.
+- Find Intervals → "Apply Planned Intervals" (`frontend/src/utils/plannedIntervals.js`)
+  takes only step timing from the paired calendar workout (work = >= 76% FTP,
+  same threshold as Workout Mode); recorded power/HR are never changed.
