@@ -14,7 +14,9 @@
 - Versioning: `backend/pom.xml` is the source of truth. Whenever it changes, set the
   same version in `frontend/package.json`, `frontend/package-lock.json` (top two
   entries) and `frontend/android/app/build.gradle` (`versionName`, plus
-  `versionCode` = major*10000 + minor*100 + patch, e.g. 5.2.4 -> 50204).
+  `versionCode` = major*10000 + minor*100 + patch, e.g. 5.3.0 -> 50300).
+  The version must never go down: Android refuses to install an APK whose
+  `versionCode` is lower than the installed one ("package appears invalid").
 
 ## Build / run
 
