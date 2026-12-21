@@ -140,6 +140,34 @@ export function parseBikeData(data) {
   return finish();
 }
 
+/**
+ * 0x2ACC Fitness Machine Feature — u32 little-endian where bits 0-15
+ * announce reported-data fields and bits 16-31 announce which target
+ * settings (control opcodes) the machine actually implements. A
+ * device that skips the characteristic returns null and callers fall
+ * back to name-based quirks.
+ */
+const TSF_SPEED_TARGET = 0x10000;
+const TSF_INCLINATION_TARGET = 0x20000;
+const TSF_RESISTANCE_TARGET = 0x40000;
+const TSF_POWER_TARGET = 0x80000;
+const TSF_INDOOR_BIKE_SIM = 0x20000000;
+
+export function parseFitnessMachineFeatures(data) {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (bytes.length < 4) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const raw = dv.getUint32(0, true);
+  return {
+    raw,
+    speedTarget: (raw & TSF_SPEED_TARGET) !== 0,
+    inclinationTarget: (raw & TSF_INCLINATION_TARGET) !== 0,
+    resistanceTarget: (raw & TSF_RESISTANCE_TARGET) !== 0,
+    powerTarget: (raw & TSF_POWER_TARGET) !== 0,
+    simParams: (raw & TSF_INDOOR_BIKE_SIM) !== 0,
+  };
+}
+
 /** Parsed Cycling Power Measurement (0x2A63). */
 export function parsePowerMeasurement(data) {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);

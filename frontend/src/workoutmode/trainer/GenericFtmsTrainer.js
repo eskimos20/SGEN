@@ -21,6 +21,7 @@ export class GenericFtmsTrainer extends Trainer {
     this.link = link;
     this.quirk = quirkFor(link.name);
     this.#controlKind = ControlKind.NONE;
+    this.features = null;   // parsed 0x2ACC — null until init reads it
 
     // Live telemetry for the ERG control loop — filled by the
     // notification tap installed in init().
@@ -49,6 +50,29 @@ export class GenericFtmsTrainer extends Trainer {
   #controlKind;
   get name() { return this.link.name; }
   get controlKind() { return this.#controlKind; }
+
+  /**
+   * Whether the unit accepts target-power (ERG) writes. The spec
+   * feature bits cap the name quirk — but a quirk flag of false always
+   * wins: it encodes a model that advertises the opcode yet ignores it.
+   */
+  get ergCapable() {
+    if (this.#controlKind !== ControlKind.FTMS) return false;
+    if (!this.quirk.ergSupported) return false;
+    return this.features ? this.features.powerTarget : true;
+  }
+
+  /**
+   * Whether ANY steering write path exists (power, resistance, sim or
+   * inclination remaps). False → telemetry-only device; ERG emulation
+   * would just spam writes the unit drops anyway.
+   */
+  get steerable() {
+    if (this.#controlKind !== ControlKind.FTMS) return false;
+    const f = this.features;
+    if (!f) return true;   // characteristic absent — keep quirk optimism
+    return f.powerTarget || f.resistanceTarget || f.simParams || f.inclinationTarget;
+  }
 
   /** Whether the unit models air drag internally (FTMS cw path). */
   get modelsAirDrag() { return true; }
@@ -94,9 +118,24 @@ export class GenericFtmsTrainer extends Trainer {
       await this.link.enableNotifications(BleIds.FTMS_SERVICE, BleIds.FTMS_CONTROL_POINT, true);
     } catch (_) { /* optional on some stacks */ }
 
+    // 0x2ACC declares which target-setting opcodes the unit actually
+    // implements — read it before claiming control so ERG/steering
+    // writes never go to a device that would drop them silently.
+    this.features = await this.#readFeatures();
+
     await this.link.write(BleIds.FTMS_SERVICE, BleIds.FTMS_CONTROL_POINT, Ftms.writeRequestControl());
     await this.link.write(BleIds.FTMS_SERVICE, BleIds.FTMS_CONTROL_POINT, Ftms.writeStart());
     this.#controlKind = ControlKind.FTMS;
+  }
+
+  /** FTMS Feature (0x2ACC) — optional char; null keeps quirk defaults. */
+  async #readFeatures() {
+    try {
+      return Ftms.parseFitnessMachineFeatures(
+        await this.link.read(BleIds.FTMS_SERVICE, BleIds.FTMS_FEATURE));
+    } catch (_) {
+      return null;
+    }
   }
 
   /** CPS-only units report watts but accept no commands — read-only. */
@@ -201,10 +240,13 @@ export class GenericFtmsTrainer extends Trainer {
       case Ftms.OP_SET_TARGET_POWER: {
         if (cmd.params.length < 2) return null;
         const watts = cmd.params[0] | (cmd.params[1] << 8);
-        if (this.quirk.ergSupported) {
+        if (this.ergCapable) {
           this.ergTargetWatts = null;
           return Ftms.writeTargetPower(watts);
         }
+        // No steering path at all → the unit is telemetry-only. Fail
+        // the write instead of spamming resistance it also ignores.
+        if (!this.steerable) return null;
         // No ERG opcode — park the target and let tick() steer the
         // resistance level toward the measured watts.
         this.ergTargetWatts = watts;

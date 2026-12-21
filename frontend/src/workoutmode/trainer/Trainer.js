@@ -28,6 +28,13 @@ export class Trainer {
   get controlKind() { return ControlKind.NONE; }
 
   /**
+   * Whether the trainer honours target-power (ERG) writes — drivers
+   * that can prove otherwise (FTMS feature bits, protocol knowledge)
+   * override this. Used by the session/UI to flag advisory-only mode.
+   */
+  get ergCapable() { return true; }
+
+  /**
    * One-time setup: enable subscriptions and negotiate the command
    * channel. Must complete before any control write is attempted.
    */

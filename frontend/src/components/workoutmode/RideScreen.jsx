@@ -251,6 +251,9 @@ const RideScreen = ({
                 <div className="font-semibold truncate" style={{ color: segZone?.color }}>
                   {seg.label || (seg.isRamp ? `Ramp ${seg.startPct}→${seg.endPct}%` : `${seg.startPct}% FTP`)}
                   <span className="text-gray-400 font-normal ml-2">{sessionState.targetWatts ?? '—'} W target</span>
+                  {sessionState.ergCapable === false && (
+                    <span className="text-amber-600 font-normal ml-2 text-xs">(advisory — trainer ignores ERG)</span>
+                  )}
                 </div>
               </div>
               <div className="text-right flex-shrink-0">

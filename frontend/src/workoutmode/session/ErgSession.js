@@ -286,6 +286,9 @@ export class ErgSession extends EventTarget {
           ? Math.max(0, Math.round((this.timeline.targetAt(this.elapsedSec) ?? 0) + this.biasWatts))
           : null,
         biasWatts: this.biasWatts,
+        // Whether the trainer honours ERG writes — read at connect via
+        // the FTMS feature bits (telemetry-only units report false).
+        ergCapable: this.trainer?.ergCapable !== false,
         paused: this.paused,
         autoPaused: this.autoPaused,
         started: this.started,
