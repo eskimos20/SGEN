@@ -204,8 +204,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     return { startMin, endMin };
   };
 
-  // Table rows: work intervals in time order with RECOVERY rows for the
-  // gaps between them — the same split Intervals.icu creates on save.
+  // Table rows: work intervals in time order with RECOVERY rows for all
+  // uncovered time — the same split Intervals.icu creates on save.
   const tableRows = () => {
     if (!efforts?.length) return [];
     const values = searchType === 'watts' ? powerData : hrData;
@@ -217,18 +217,21 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     const sorted = efforts.map((effort, idx) => ({ ...effort, idx }))
       .sort((a, b) => a.start_index - b.start_index);
     const rows = [];
+    const gap = (from, to) => {
+      if (to > from) rows.push({
+        recovery: true,
+        start_index: from,
+        average: avg(from, to),
+        duration: Math.round(timeAt(to) - timeAt(from))
+      });
+    };
+    // Warm-up before the first and cool-down after the last interval are
+    // uncovered time too — Intervals stores them as RECOVERY as well.
     sorted.forEach((work, i) => {
-      const prev = sorted[i - 1];
-      if (prev && work.start_index > prev.end_index) {
-        rows.push({
-          recovery: true,
-          start_index: prev.end_index,
-          average: avg(prev.end_index, work.start_index),
-          duration: Math.round(timeAt(work.start_index) - timeAt(prev.end_index))
-        });
-      }
+      gap(i ? sorted[i - 1].end_index : 0, work.start_index);
       rows.push(work);
     });
+    gap(sorted.at(-1).end_index, timeData.length);
     return rows;
   };
 
