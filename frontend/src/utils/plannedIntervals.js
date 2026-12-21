@@ -12,19 +12,38 @@ export function availablePlans(activity, events) {
     !e.paired_activity_id && sport(e.type) === sport(activity.type));
 }
 
-export function plannedIntervals(steps, time, offset = 0) {
-  if (!Number.isInteger(offset) || offset < 0 || !time.length ||
-      time.some((t, i) => !Number.isFinite(t) || (i && t < time[i - 1]))) {
-    throw new Error('Check the recording timestamps and start offset.');
+// Same WORK threshold as Workout Mode's SessionRecorder.
+const WORK_PCT = 76;
+
+function isWork(step) {
+  const role = String(step.intensity || step.type || '').toLowerCase();
+  if (/^(rest|recovery|warm[ -]?up|cool[ -]?down)/.test(role) || step.until_lap_press) return false;
+  if (/^(work|active|interval)/.test(role)) return true;
+  const target = step.power || step.pace || step.hr;
+  if (!target) return true;
+  const pct = target.value != null ? Number(target.value)
+    : (Number(target.start) + Number(target.end)) / 2;
+  return !Number.isFinite(pct) || pct >= WORK_PCT;
+}
+
+/**
+ * Lay the planned workout's step durations over the recording and return
+ * the WORK steps as [start_index, end_index) sample ranges. Only timing
+ * comes from the plan — the recorded power/HR is never touched; Intervals
+ * fills the gaps between work intervals with recovery rows.
+ */
+export function plannedIntervals(steps, time) {
+  if (!time.length || time.some((t, i) => !Number.isFinite(t) || (i && t < time[i - 1]))) {
+    throw new Error('The recording has no usable timestamps.');
   }
   const rows = [];
-  let boundary = time[0] + offset;
+  let boundary = time[0];
   let index = 0;
-  while (index < time.length && time[index] < boundary) index++;
+  let count = 0;
 
   function expand(group, depth = 0) {
     if (!Array.isArray(group) || !group.length || depth > 8) throw new Error('Invalid workout structure.');
-    for (const [position, step] of group.entries()) {
+    for (const step of group) {
       if (step.steps) {
         const reps = Number(step.reps ?? 1);
         if (!Number.isInteger(reps) || reps < 1 || reps > 1000) throw new Error('Invalid repeat count.');
@@ -32,23 +51,18 @@ export function plannedIntervals(steps, time, offset = 0) {
         continue;
       }
       const duration = Number(step.duration);
-      if (!Number.isFinite(duration) || duration <= 0 || rows.length >= 2000) {
-        throw new Error('Only timed workouts with up to 2,000 steps are supported.');
+      if (!Number.isFinite(duration) || duration <= 0 || ++count > 2000) {
+        throw new Error('Only time-based workouts are supported.');
       }
+      if (index >= time.length) return;
       const start = index;
       boundary += duration;
-      // Intervals.icu uses half-open sample ranges, not elapsed seconds.
+      // Half-open sample ranges, matching Intervals.icu's end_index.
       while (index < time.length && time[index] < boundary) index++;
-      if (index === start || boundary > time.at(-1) + 1) {
-        throw new Error('The workout does not fit the recording. Check the plan, start offset and recording gaps.');
-      }
-      const role = String(step.intensity || step.type || step.text || '').toLowerCase();
-      const recovery = /^(rest|recovery|warm[ -]?up|cool[ -]?down|easy)\b/.test(role) ||
-        (!/^(work|active|interval|steady)\b/.test(role) &&
-          (step.until_lap_press || (depth > 0 && group.length === 2 && position === 1)));
-      rows.push({ start_index: start, end_index: index, type: recovery ? 'RECOVERY' : 'WORK' });
+      if (index > start && isWork(step)) rows.push({ start_index: start, end_index: index });
     }
   }
   expand(steps);
+  if (!rows.length) throw new Error('The planned workout has no work intervals inside this recording.');
   return rows;
 }
