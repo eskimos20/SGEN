@@ -137,8 +137,8 @@ public class WorkoutSessionService {
             iv.put("start_index", sIdx);
             iv.put("end_index", eIdx);
             iv.put("type", "WORK");
-            String label = seg.path("label").asText("");
-            if (!label.isBlank()) iv.put("label", label);
+            // No label upstream — a labeled row renders the label text in
+            // the Intervals interval table instead of "Work".
             intervals.add(iv);
         }
         if (!intervals.isEmpty()) {
