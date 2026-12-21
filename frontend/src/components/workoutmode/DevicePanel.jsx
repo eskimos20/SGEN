@@ -125,6 +125,32 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
     return 'unsupported';
   })();
 
+  // OS the adapter hint should target — userAgentData.platform is the
+  // reliable signal, with the UA string as fallback.
+  const os = (() => {
+    const ua = navigator.userAgent || '';
+    const platform = navigator.userAgentData?.platform || ua;
+    if (/android/i.test(ua)) return 'android';
+    if (/windows/i.test(platform)) return 'windows';
+    if (/mac/i.test(platform)) return 'macos';
+    if (/linux/i.test(platform)) return 'linux';
+    if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
+    return 'other';
+  })();
+
+  // getAvailability() reports the OS adapter state Chrome sees. On
+  // Windows it can be a false negative (Chrome needs a restart after BT
+  // is toggled, or the site lacks Bluetooth permission) — the picker
+  // does its own check, so trying Scan is still worthwhile.
+  const adapterHint = {
+    windows: 'Chrome can\'t see a Bluetooth adapter. On Windows, check Settings → Bluetooth & devices AND Settings → Privacy & security → Bluetooth → "Let apps access Bluetooth" / "Let desktop apps access Bluetooth" — Chrome is blocked as a desktop app when those are off. Then restart Chrome completely. Chrome\'s view: chrome://bluetooth-internals.',
+    macos: 'Chrome can\'t see a Bluetooth adapter. Turn Bluetooth on and allow the browser in System Settings → Privacy & Security → Bluetooth, then restart the browser. If it\'s on, try Scan anyway.',
+    linux: 'No Bluetooth adapter found — turn Bluetooth on and make sure BlueZ is running, then reload.',
+    android: 'Turn Bluetooth on in system settings, then reload.',
+    ios: 'Turn Bluetooth on in system settings, then reload.',
+    other: 'No Bluetooth adapter found — turn Bluetooth on, then reload.',
+  }[os];
+
   // navigator.bluetooth exists even with the adapter off/missing —
   // getAvailability() (and its change event) tells the real state.
   useEffect(() => {
@@ -227,11 +253,17 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
       const device = await requestDevice(OPTIONAL_SERVICES);
       if (device) await attachBle(device);
     } catch (e) {
-      if (e.name !== 'NotFoundError') setError(e.message || 'Scan failed');
+      // NotFoundError means the user cancelled the picker — but Chrome
+      // throws the same error when the adapter itself is unavailable
+      // ("Bluetooth adapter not available"). Surface it in that case
+      // instead of failing silently.
+      if (e.name !== 'NotFoundError' || !adapterReady) {
+        setError(e.message || 'Scan failed');
+      }
     } finally {
       setScanning(false);
     }
-  }, [attachBle]);
+  }, [attachBle, adapterReady]);
 
   /** Inline scan — devices stream into the list, no browser picker.
    *  If requestLEScan just proved unusable (the Linux permission
@@ -413,7 +445,7 @@ const DevicePanel = ({ hub, store, riderWeightKg, todaysWorkouts = [], onStart, 
       )}
       {bleOk && !adapterReady && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-amber-800 text-sm">
-          No Bluetooth adapter found — turn Bluetooth on (and make sure BlueZ is running on Linux), then reload.
+          {adapterHint}
         </div>
       )}
       {bleBlocker === 'unsupported' && (
