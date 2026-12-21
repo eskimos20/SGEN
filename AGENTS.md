@@ -11,6 +11,10 @@
 - **All code, comments, docs and UI strings must be in English** — no Swedish
   anywhere in the repo.
 - Active branch: `main` (remote: github.com/eskimos20/SGEN).
+- Versioning: `backend/pom.xml` is the source of truth. Whenever it changes, set the
+  same version in `frontend/package.json`, `frontend/package-lock.json` (top two
+  entries) and `frontend/android/app/build.gradle` (`versionName`, plus
+  `versionCode` = major*10000 + minor*100 + patch, e.g. 5.2.4 -> 50204).
 
 ## Build / run
 
