@@ -291,7 +291,7 @@ public class IntervalsIntervalService {
             double avgHr = interval.path("average_heartrate").asDouble(0);
             if (avgWatts <= 0 && avgHr <= 0) continue;
 
-            String intervalType = interval.path("type").asText("").toUpperCase();
+            String intervalType = com.sgen.util.IntervalEnrichment.type(interval);
 
             Map<String, Object> data = new HashMap<>();
             data.put("duration_sec", duration);

@@ -92,7 +92,10 @@
 - `PUT /api/v1/activity/{id}/intervals` turns every submitted interval into
   WORK — a RECOVERY `type` is ignored. Send only work ranges; Intervals fills
   all uncovered time (including warm-up/cool-down) with RECOVERY rows.
-  `end_index` is exclusive.
+  `end_index` is exclusive. Adjacent uncovered time always merges into ONE
+  RECOVERY row, so back-to-back recovery steps are sent as WORK intervals
+  labeled `Recovery`; SGEN reads them back as RECOVERY via `intervalType`
+  (frontend) / `IntervalEnrichment.type` (backend).
 - Find Intervals → "Apply Planned Intervals" (`frontend/src/utils/plannedIntervals.js`)
   takes only step timing from the paired calendar workout (work = >= 76% FTP,
   same threshold as Workout Mode); recorded power/HR are never changed.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { availablePlans, plannedIntervals } from './plannedIntervals.js';
+import { availablePlans, intervalsPayload, intervalType, plannedIntervals } from './plannedIntervals.js';
 
 test('prefers the paired upstream workout over same-day alternatives', () => {
   const ride = { id: 'i42', type: 'VirtualRide', start_date_local: '2026-12-21T10:00:00' };
@@ -11,7 +11,7 @@ test('prefers the paired upstream workout over same-day alternatives', () => {
   assert.deepEqual(availablePlans({ ...ride, paired_event_id: 99 }, [a, b]), []);
 });
 
-test('returns only work steps, classified by planned intensity', () => {
+test('returns every step, classified by planned intensity', () => {
   const steps = [
     { duration: 2, power: { start: 50, end: 75 }, until_lap_press: true },
     { reps: 2, steps: [
@@ -22,19 +22,39 @@ test('returns only work steps, classified by planned intensity', () => {
   ];
   const time = Array.from({ length: 14 }, (_, i) => i);
   assert.deepEqual(plannedIntervals(steps, time), [
-    { start_index: 2, end_index: 5 },
-    { start_index: 7, end_index: 10 }
+    { start_index: 0, end_index: 2, work: false },
+    { start_index: 2, end_index: 5, work: true },
+    { start_index: 5, end_index: 7, work: false },
+    { start_index: 7, end_index: 10, work: true },
+    { start_index: 10, end_index: 12, work: false },
+    { start_index: 12, end_index: 14, work: false }
   ]);
 });
 
 test('follows real timestamps across recording gaps and clips at the end', () => {
   const time = [0, 1, 2, 4, 5, 6];
   assert.deepEqual(plannedIntervals([{ duration: 3, power: { value: 50 } }, { duration: 10, power: { value: 100 } }], time),
-    [{ start_index: 3, end_index: 6 }]);
+    [{ start_index: 0, end_index: 3, work: false }, { start_index: 3, end_index: 6, work: true }]);
 });
 
 test('rejects plans that cannot be mapped', () => {
   assert.throws(() => plannedIntervals([{ distance: 500 }], [0, 1]));
   assert.throws(() => plannedIntervals([{ duration: 2, power: { value: 50 } }], [0, 1, 2]));
   assert.throws(() => plannedIntervals([{ duration: 2 }], [0, 2, 1]));
+});
+
+test('labels back-to-back recovery steps so Intervals keeps their boundaries', () => {
+  const rows = [
+    { start_index: 0, end_index: 3, work: false },
+    { start_index: 3, end_index: 6, work: false },
+    { start_index: 6, end_index: 9, work: true },
+    { start_index: 9, end_index: 12, work: false }
+  ];
+  const payload = intervalsPayload(rows);
+  assert.deepEqual(payload, [
+    { start_index: 3, end_index: 6, type: 'WORK', label: 'Recovery' },
+    { start_index: 6, end_index: 9, type: 'WORK' }
+  ]);
+  assert.deepEqual(payload.map(intervalType), ['RECOVERY', 'WORK']);
+  assert.equal(intervalType({ type: 'RECOVERY' }), 'RECOVERY');
 });

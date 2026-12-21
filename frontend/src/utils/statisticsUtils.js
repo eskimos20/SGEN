@@ -1,6 +1,7 @@
 import { calculateAge, getVolumeColor, getAgeGroupInfo, extractSportSettings, getSportCategory, getSportColorClasses } from './athleteUtils';
 import { removeNullValues, formatDuration, formatDate, getCurrentDateTime } from './dataUtils';
 import api from '../api/axios';
+import { intervalType } from './plannedIntervals';
 
 // Statistics utility functions - pure functions without side effects
 
@@ -197,7 +198,7 @@ export const buildMinimalData = (data, weeklyData, getUpcomingWorkouts, includeU
             const duration = interval.moving_time || interval.elapsed_time || 0;
             if (duration <= 0) return false;
             // Allow recovery/rest intervals even if they report zero watts
-            const type = (interval.type || '').toUpperCase();
+            const type = (intervalType(interval) || '').toUpperCase();
             if (type === 'RECOVERY' || type === 'REST') return true;
             // For work intervals, watts data must be > 0 if present; intervals without watts are still included
             if (interval.average_watts !== undefined && interval.average_watts !== null && interval.average_watts <= 0) return false;
@@ -205,7 +206,7 @@ export const buildMinimalData = (data, weeklyData, getUpcomingWorkouts, includeU
           })
           .map(interval => ({
             duration_sec: interval.moving_time || interval.elapsed_time,
-            type: interval.type || undefined,
+            type: intervalType(interval) || undefined,
             avg_watts: interval.average_watts ? Math.round(interval.average_watts) : undefined,
             max_watts: interval.max_watts ? Math.round(interval.max_watts) : undefined,
             start_hr: interval.start_hr ? Math.round(interval.start_hr) : undefined,

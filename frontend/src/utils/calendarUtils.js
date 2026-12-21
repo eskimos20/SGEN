@@ -1,5 +1,6 @@
 // Calendar utility functions - pure functions without side effects
 import { extractTSSFromName } from './workoutUtils';
+import { intervalType } from './plannedIntervals';
 import { formatHoursMinutes, formatDate } from './dataUtils';
 export { formatDate };
 
@@ -89,6 +90,7 @@ export const parseWorkoutDescription = (description) => {
 
 export const getIntervalChartData = (intervals) => {
   if (!intervals || intervals.length === 0) return null;
+  intervals = intervals.map(i => ({ ...i, type: intervalType(i) }));
   
   // Filter to only work intervals (type 'WORK' or has significant power)
   const workIntervals = intervals.filter(i => 

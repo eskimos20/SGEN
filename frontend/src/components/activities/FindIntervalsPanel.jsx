@@ -5,7 +5,7 @@ import RangeSlider from '../ui/RangeSlider';
 import { ComposedChart, Area, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, ReferenceArea } from 'recharts';
 import api from '../../api/axios';
 import { useCalendar } from '../../context/CalendarContext';
-import { availablePlans, plannedIntervals } from '../../utils/plannedIntervals';
+import { availablePlans, intervalsPayload, plannedIntervals } from '../../utils/plannedIntervals';
 
 const intervalCls = "w-20 px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm text-center";
 const durationCls = "w-full px-2 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-sm text-center";
@@ -76,12 +76,12 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     hasPendingEfforts: () => !!(efforts && efforts.length > 0),
     getPendingPayload: () => {
       if (!efforts || efforts.length === 0) return null;
-      // Planned intervals go up unlabeled so Intervals shows them as "Work".
+      if (fromPlan) return intervalsPayload(efforts);
       return efforts.map((effort, idx) => ({
         start_index: effort.start_index,
         end_index: effort.end_index,
         type: 'WORK',
-        ...(fromPlan ? {} : { label: `${searchType === 'watts' ? 'Power' : 'HR'} #${idx + 1}` })
+        label: `${searchType === 'watts' ? 'Power' : 'HR'} #${idx + 1}`
       }));
     },
     getSearchDuration: () => fromPlan ? null : (durationMinutes || 0) * 60 + (durationSeconds || 0),
@@ -204,8 +204,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     return { startMin, endMin };
   };
 
-  // Table rows: work intervals in time order with RECOVERY rows for all
-  // uncovered time — the same split Intervals.icu creates on save.
+  // Table rows: work intervals in time order with RECOVERY rows for planned
+  // recovery steps and all uncovered time — the split saved to Intervals.icu.
   const tableRows = () => {
     if (!efforts?.length) return [];
     const values = searchType === 'watts' ? powerData : hrData;
@@ -214,7 +214,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
       const v = values.slice(from, to).filter(x => x > 0);
       return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
     };
-    const sorted = efforts.map((effort, idx) => ({ ...effort, idx }))
+    let n = 0;
+    const sorted = efforts.map(effort => ({ ...effort, recovery: effort.work === false, idx: effort.work === false ? null : n++ }))
       .sort((a, b) => a.start_index - b.start_index);
     const rows = [];
     const gap = (from, to) => {
@@ -234,6 +235,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     gap(sorted.at(-1).end_index, timeData.length);
     return rows;
   };
+
+  const workEfforts = efforts?.filter(e => e.work !== false) || [];
 
   const EFFORT_COLORS = [
     'rgba(34, 197, 94, 0.30)',
@@ -394,7 +397,7 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
                 {efforts && efforts.length > 0 ? (
                   <h4 className="text-xs font-medium text-gray-700">
                     {fromPlan ? (
-                      <>{efforts.length} planned interval{efforts.length > 1 ? 's' : ''}{' '}
+                      <>{workEfforts.length} planned interval{workEfforts.length > 1 ? 's' : ''}{' '}
                         <span className="text-gray-400 font-normal">({plan?.name || 'planned workout'})</span></>
                     ) : (
                       <>Found {efforts.length} best {searchType === 'watts' ? 'power' : 'HR'} interval{efforts.length > 1 ? 's' : ''}{' '}
@@ -494,8 +497,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
                           fill="rgba(71, 85, 105, 0.35)"
                         />
                       )}
-                      {efforts?.map((effort, idx) => {
-                        const { startMin, endMin } = getEffortTimeRange(effort, idx, efforts);
+                      {workEfforts.map((effort, idx) => {
+                        const { startMin, endMin } = getEffortTimeRange(effort, idx, workEfforts);
                         return (
                           <ReferenceArea
                             key={idx}

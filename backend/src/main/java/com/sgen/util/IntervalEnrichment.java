@@ -17,6 +17,16 @@ public final class IntervalEnrichment {
 
     private IntervalEnrichment() {}
 
+    /**
+     * Upper-cased interval type. Planned recovery steps are stored upstream as
+     * WORK intervals labeled "Recovery" (Intervals.icu can't keep adjacent
+     * RECOVERY rows) and are reported as RECOVERY here.
+     */
+    public static String type(JsonNode interval) {
+        String type = interval.path("type").asText("").toUpperCase();
+        return "WORK".equals(type) && "Recovery".equals(interval.path("label").asText()) ? "RECOVERY" : type;
+    }
+
     public static void enrich(JsonNode intervals, JsonNode streams) {
         if (intervals == null || !intervals.isArray() || streams == null) return;
 
@@ -56,8 +66,8 @@ public final class IntervalEnrichment {
             JsonNode work = intervalArray.get(i - 1);
             if (!rest.isObject() || !work.isObject()) continue;
 
-            String restType = rest.path("type").asText("").toUpperCase();
-            String workType = work.path("type").asText("").toUpperCase();
+            String restType = type(rest);
+            String workType = type(work);
             if (!("RECOVERY".equals(restType) || "REST".equals(restType))) continue;
             if (!"WORK".equals(workType)) continue;
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Activity, Heart, Zap, Clock, TrendingUp, Gauge, Timer, Flame, Target, MapPin, Trophy, Bike, Footprints, Mountain, RotateCcw, Route, Utensils, Scale } from 'lucide-react';
 import { getActivityKcal } from '../../utils/nutritionUtils';
 import { isIndoorActivity } from '../../utils/zoneUtils';
+import { intervalType } from '../../utils/plannedIntervals';
 import ActivityChart from './ActivityChart';
 import ActivityZoneBreakdown from './ActivityZoneBreakdown';
 import ActivityMap from './ActivityMap';
@@ -42,7 +43,7 @@ const rpeBadgeColor = (rpe) => {
 const ActivityDetailsView = ({ details, activity, formatDuration, athleteProfile }) => {
   const activityData = details.activity || {};
   const intervalsData = details.intervals || {};
-  const allIntervals = intervalsData.icu_intervals || [];
+  const allIntervals = (intervalsData.icu_intervals || []).map(i => ({ ...i, type: intervalType(i) }));
   const streams = details.streams || [];
   const mapData = details.mapData || {};
   const achievements = activityData.icu_achievements || [];

@@ -28,9 +28,9 @@ function isWork(step) {
 
 /**
  * Lay the planned workout's step durations over the recording and return
- * the WORK steps as [start_index, end_index) sample ranges. Only timing
- * comes from the plan — the recorded power/HR is never touched; Intervals
- * fills the gaps between work intervals with recovery rows.
+ * every step as a [start_index, end_index) sample range flagged work or
+ * recovery. Only timing comes from the plan — the recorded power/HR is
+ * never touched.
  */
 export function plannedIntervals(steps, time) {
   if (!time.length || time.some((t, i) => !Number.isFinite(t) || (i && t < time[i - 1]))) {
@@ -59,10 +59,30 @@ export function plannedIntervals(steps, time) {
       boundary += duration;
       // Half-open sample ranges, matching Intervals.icu's end_index.
       while (index < time.length && time[index] < boundary) index++;
-      if (index > start && isWork(step)) rows.push({ start_index: start, end_index: index });
+      if (index > start) rows.push({ start_index: start, end_index: index, work: isWork(step) });
     }
   }
   expand(steps);
-  if (!rows.length) throw new Error('The planned workout has no work intervals inside this recording.');
+  if (!rows.some(r => r.work)) throw new Error('The planned workout has no work intervals inside this recording.');
   return rows;
+}
+
+// Intervals.icu stores every submitted interval as WORK and merges all
+// uncovered time into one RECOVERY row, so back-to-back recovery steps
+// would collapse. The first recovery step of a run stays uncovered (a real
+// RECOVERY row); the rest are sent with this label and read back as
+// recovery via intervalType.
+export const RECOVERY_LABEL = 'Recovery';
+
+export function intervalsPayload(rows) {
+  return rows.filter((r, i) => r.work || (i > 0 && !rows[i - 1].work)).map(r => ({
+    start_index: r.start_index,
+    end_index: r.end_index,
+    type: 'WORK',
+    ...(r.work ? {} : { label: RECOVERY_LABEL })
+  }));
+}
+
+export function intervalType(interval) {
+  return interval?.type === 'WORK' && interval.label === RECOVERY_LABEL ? 'RECOVERY' : interval?.type;
 }
