@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
-import { Search, Loader2, ChevronDown, ChevronUp, X, CalendarCheck } from 'lucide-react';
+import { Search, Loader2, ChevronDown, ChevronUp, X } from 'lucide-react';
 import NumberInput from '../shared/NumberInput';
 import RangeSlider from '../ui/RangeSlider';
 import { ComposedChart, Area, Line, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid, ReferenceArea } from 'recharts';
@@ -68,7 +68,18 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
       }));
       setFromPlan(true);
     } catch (err) {
+      setFromPlan(false);
       setError(err.message);
+    }
+  };
+
+  const handlePlanToggle = (enabled) => {
+    if (enabled) {
+      applyPlan();
+    } else {
+      setFromPlan(false);
+      setEfforts(null);
+      setError(null);
     }
   };
 
@@ -85,7 +96,10 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
       }));
     },
     getSearchDuration: () => fromPlan ? null : (durationMinutes || 0) * 60 + (durationSeconds || 0),
-    clearEfforts: () => setEfforts(null)
+    clearEfforts: () => {
+      setEfforts(null);
+      setFromPlan(false);
+    }
   }));
 
   // Filter out overlapping efforts - keep only non-overlapping intervals
@@ -280,7 +294,7 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
               <div className="inline-flex rounded-lg border border-gray-200 overflow-hidden">
                 {hasPower && (
                   <button
-                    onClick={() => { setSearchType('watts'); setEfforts(null); setError(null); }}
+                    onClick={() => { setSearchType('watts'); setEfforts(null); setFromPlan(false); setError(null); }}
                     className={`py-1.5 px-4 text-xs font-medium transition-colors ${
                       searchType === 'watts'
                         ? 'bg-blue-600 text-white'
@@ -292,7 +306,7 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
                 )}
                 {hasHR && (
                   <button
-                    onClick={() => { setSearchType('heartrate'); setEfforts(null); setError(null); }}
+                    onClick={() => { setSearchType('heartrate'); setEfforts(null); setFromPlan(false); setError(null); }}
                     className={`py-1.5 px-4 text-xs font-medium transition-colors border-l border-gray-200 ${
                       searchType === 'heartrate'
                         ? 'bg-red-500 text-white border-l-transparent'
@@ -373,15 +387,22 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
               Search
             </button>
             {plan && (
-              <button
-                onClick={applyPlan}
-                disabled={isSearching}
-                title={`Use the step timing from "${plan.name || 'planned workout'}"`}
-                className="px-4 py-2 sm:mt-5 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition-colors disabled:opacity-50 flex items-center gap-1.5 text-sm font-medium whitespace-nowrap flex-shrink-0"
+              <label
+                className={`flex items-center gap-2 sm:mt-5 select-none flex-shrink-0 ${isSearching ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
+                title={`Use the interval structure from the planned workout "${plan.name || 'Planned workout'}". Every work and recovery step keeps its exact workout duration; the recorded power and heart rate are only used to calculate the interval values.`}
               >
-                <CalendarCheck className="h-4 w-4" />
-                Apply Planned Intervals
-              </button>
+                <input
+                  type="checkbox"
+                  checked={fromPlan}
+                  disabled={isSearching}
+                  onChange={(e) => handlePlanToggle(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="relative w-9 h-5 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-emerald-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
+                <span className={`text-xs font-medium leading-tight ${fromPlan ? 'text-emerald-700' : 'text-gray-700'}`}>
+                  Use Intervals from Workout
+                </span>
+              </label>
             )}
           </div>
 
@@ -411,7 +432,7 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
                 )}
                 {efforts && efforts.length > 0 && (
                   <button
-                    onClick={() => setEfforts(null)}
+                    onClick={() => { setEfforts(null); setFromPlan(false); }}
                     className="p-1 hover:bg-gray-200 rounded transition-colors"
                     title="Clear results"
                   >
