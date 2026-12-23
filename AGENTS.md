@@ -102,6 +102,9 @@
   RECOVERY row, so back-to-back recovery steps are sent as WORK intervals
   labeled `Recovery`; SGEN reads them back as RECOVERY via `intervalType`
   (frontend) / `IntervalEnrichment.type` (backend).
-- Find Intervals → "Apply Planned Intervals" (`frontend/src/utils/plannedIntervals.js`)
+- Find Intervals → "Use Intervals from Workout" (`frontend/src/utils/plannedIntervals.js`)
   takes only step timing from the paired calendar workout (work = >= 76% FTP,
-  same threshold as Workout Mode); recorded power/HR are never changed.
+  same threshold as Workout Mode); recorded power/HR are never changed. When
+  the workout has `until_lap_press`, the first such step is treated as
+  flexible: power (fallback HR) is used only to estimate the whole-workout
+  shift that best separates planned work from recovery.

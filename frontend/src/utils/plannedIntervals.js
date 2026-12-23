@@ -26,19 +26,8 @@ function isWork(step) {
   return !Number.isFinite(pct) || pct >= WORK_PCT;
 }
 
-/**
- * Lay the planned workout's step durations over the recording and return
- * every step as a [start_index, end_index) sample range flagged work or
- * recovery. Only timing comes from the plan — the recorded power/HR is
- * never touched.
- */
-export function plannedIntervals(steps, time) {
-  if (!time.length || time.some((t, i) => !Number.isFinite(t) || (i && t < time[i - 1]))) {
-    throw new Error('The recording has no usable timestamps.');
-  }
-  const rows = [];
-  let boundary = time[0];
-  let index = 0;
+function flattenSteps(steps) {
+  const out = [];
   let count = 0;
 
   function expand(group, depth = 0) {
@@ -54,15 +43,180 @@ export function plannedIntervals(steps, time) {
       if (!Number.isFinite(duration) || duration <= 0 || ++count > 2000) {
         throw new Error('Only time-based workouts are supported.');
       }
-      if (index >= time.length) return;
-      const start = index;
-      boundary += duration;
-      // Half-open sample ranges, matching Intervals.icu's end_index.
-      while (index < time.length && time[index] < boundary) index++;
-      if (index > start) rows.push({ start_index: start, end_index: index, work: isWork(step) });
+      out.push({
+        duration,
+        work: isWork(step),
+        untilLapPress: !!step.until_lap_press
+      });
     }
   }
+
   expand(steps);
+  return out;
+}
+
+function lowerBound(values, target) {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function makeSeries(time, values) {
+  if (!Array.isArray(values)) return null;
+  const n = Math.min(time.length, values.length);
+  if (n < 2) return null;
+  const sums = new Array(n + 1).fill(0);
+  const counts = new Array(n + 1).fill(0);
+  for (let i = 0; i < n; i++) {
+    const raw = values[i];
+    const value = raw == null ? NaN : Number(raw);
+    const valid = Number.isFinite(value);
+    sums[i + 1] = sums[i] + (valid ? value : 0);
+    counts[i + 1] = counts[i] + (valid ? 1 : 0);
+  }
+  return { sums, counts, n };
+}
+
+function rangeStats(series, time, start, end) {
+  const from = Math.min(lowerBound(time, start), series.n);
+  const to = Math.min(lowerBound(time, end), series.n);
+  const count = series.counts[to] - series.counts[from];
+  if (!count) return null;
+  return { sum: series.sums[to] - series.sums[from], count };
+}
+
+function windowsAverage(time, series, windows, shift) {
+  const t0 = time[0];
+  const tEnd = time[time.length - 1] + 1;
+  let sum = 0;
+  let count = 0;
+  let covered = 0;
+  let total = 0;
+
+  for (const window of windows) {
+    const start = t0 + window.start + shift;
+    const end = t0 + window.end + shift;
+    const stats = rangeStats(series, time, start, end);
+    if (stats) {
+      sum += stats.sum;
+      count += stats.count;
+    }
+    total += window.end - window.start;
+    covered += Math.max(0, Math.min(end, tEnd) - Math.max(start, t0));
+  }
+
+  return {
+    average: count ? sum / count : null,
+    coverage: total ? covered / total : 0
+  };
+}
+
+function shiftedWindows(flat) {
+  const work = [];
+  const recovery = [];
+  let seenLapPress = false;
+  let position = 0;
+
+  for (const step of flat) {
+    const start = position;
+    position += step.duration;
+    if (step.untilLapPress) {
+      seenLapPress = true;
+      continue;
+    }
+    if (!seenLapPress) continue;
+    (step.work ? work : recovery).push({ start, end: position });
+  }
+  return { work, recovery };
+}
+
+/**
+ * until_lap_press steps have a nominal duration in the workout, but outdoors
+ * the rider presses lap when they reach the place where the workout should
+ * start. Estimate that real offset by finding the whole-workout shift with
+ * the strongest contrast between planned work and recovery time. The flexible
+ * step can shrink to zero or grow by at most 30 minutes (and never beyond the
+ * end of the recording).
+ */
+function estimateLapPressShift(flat, time, values) {
+  if (!flat.some(s => s.untilLapPress)) return 0;
+  const series = makeSeries(time, values);
+  if (!series) return 0;
+  const { work, recovery } = shiftedWindows(flat);
+  if (!work.length) return 0;
+
+  const scoreAt = shift => {
+    const workStats = windowsAverage(time, series, work, shift);
+    if (workStats.average == null || workStats.coverage < 0.5) return null;
+    if (!recovery.length) return workStats.average;
+    const recoveryStats = windowsAverage(time, series, recovery, shift);
+    if (recoveryStats.average == null || recoveryStats.coverage <= 0.2) return null;
+    return workStats.average - recoveryStats.average;
+  };
+
+  const zero = scoreAt(0);
+  if (zero == null) return 0;
+  const lapPressStep = flat.find(s => s.untilLapPress);
+  const firstWork = work[0];
+  const firstWorkNeeded = Math.min(120, firstWork.end - firstWork.start);
+  const recordingDuration = time[time.length - 1] - time[0];
+  const minShift = -Math.max(0, Math.floor(lapPressStep.duration) - 1);
+  const maxUsableShift = Math.floor(recordingDuration - firstWork.start - firstWorkNeeded);
+  const maxShift = Math.max(0, Math.min(1800, maxUsableShift));
+  let bestShift = 0;
+  let bestScore = zero;
+  for (let shift = minShift; shift <= maxShift; shift++) {
+    if (!shift) continue;
+    const score = scoreAt(shift);
+    // A small epsilon keeps zero preferred over noisy ties.
+    if (score != null && score > bestScore + 0.01) {
+      bestScore = score;
+      bestShift = shift;
+    }
+  }
+
+  const improvement = bestScore - zero;
+  const required = Math.max(3, Math.abs(zero) * 0.05);
+  return improvement >= required ? bestShift : 0;
+}
+
+/**
+ * Lay the planned workout's step durations over the recording and return
+ * every step as a [start_index, end_index) sample range flagged work or
+ * recovery. Only timing comes from the plan — the recorded power/HR is
+ * never touched. When values are supplied they are used solely to align
+ * until-lap-press steps with the recording.
+ */
+export function plannedIntervals(steps, time, values = null) {
+  if (!time.length || time.some((t, i) => !Number.isFinite(t) || (i && t < time[i - 1]))) {
+    throw new Error('The recording has no usable timestamps.');
+  }
+  const flat = flattenSteps(steps);
+  const lapPressShift = estimateLapPressShift(flat, time, values);
+  const rows = [];
+  let boundary = time[0];
+  let index = 0;
+  let lapPressAdjusted = false;
+
+  for (const step of flat) {
+    if (index >= time.length) break;
+    const start = index;
+    let duration = step.duration;
+    if (step.untilLapPress && !lapPressAdjusted) {
+      duration = Math.max(0, duration + lapPressShift);
+      lapPressAdjusted = true;
+    }
+    boundary += duration;
+    // Half-open sample ranges, matching Intervals.icu's end_index.
+    while (index < time.length && time[index] < boundary) index++;
+    if (index > start) rows.push({ start_index: start, end_index: index, work: step.work });
+  }
+
   if (!rows.some(r => r.work)) throw new Error('The planned workout has no work intervals inside this recording.');
   return rows;
 }

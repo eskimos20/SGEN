@@ -58,7 +58,8 @@ const FindIntervalsPanel = forwardRef(({ activityId, activity, streams }, ref) =
     setEfforts(null);
     try {
       const values = searchType === 'watts' ? powerData : hrData;
-      setEfforts(plannedIntervals(plan.workout_doc.steps, timeData).map(r => {
+      const alignmentValues = hasPower ? powerData : hrData;
+      setEfforts(plannedIntervals(plan.workout_doc.steps, timeData, alignmentValues).map(r => {
         const slice = values.slice(r.start_index, r.end_index).filter(v => v > 0);
         return {
           ...r,

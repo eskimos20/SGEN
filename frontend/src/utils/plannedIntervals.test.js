@@ -43,6 +43,46 @@ test('rejects plans that cannot be mapped', () => {
   assert.throws(() => plannedIntervals([{ duration: 2 }], [0, 2, 1]));
 });
 
+const lapPressRide = lapPress => [
+  { duration: 600, power: { start: 50, end: 60 }, ...(lapPress ? { until_lap_press: true } : {}) },
+  { duration: 480, power: { value: 102 } },
+  { duration: 180, power: { value: 51 } },
+  { duration: 480, power: { value: 102 } },
+  { duration: 180, power: { value: 51 } },
+  { duration: 480, power: { value: 102 } },
+  { duration: 180, power: { value: 51 } },
+  { duration: 600, power: { start: 60, end: 50 } }
+];
+
+function rideRecording(shift) {
+  const time = Array.from({ length: 3300 }, (_, i) => i);
+  const watts = new Array(time.length).fill(100);
+  for (const nominalStart of [600, 1260, 1920]) {
+    for (let t = nominalStart + shift; t < nominalStart + shift + 480; t++) {
+      if (t >= 0 && t < time.length) watts[t] = 300;
+    }
+  }
+  return { time, watts };
+}
+
+test('aligns until-lap-press workouts with the recorded power', () => {
+  for (const shift of [700, 86, -80, 0]) {
+    const { time, watts } = rideRecording(shift);
+    const rows = plannedIntervals(lapPressRide(true), time, watts);
+    assert.deepEqual(
+      rows.filter(r => r.work).map(r => r.start_index),
+      [600, 1260, 1920].map(start => start + shift)
+    );
+    assert.equal(rows[0].end_index, 600 + shift);
+  }
+});
+
+test('does not shift fixed-duration workouts', () => {
+  const { time, watts } = rideRecording(86);
+  const rows = plannedIntervals(lapPressRide(false), time, watts);
+  assert.deepEqual(rows.filter(r => r.work).map(r => r.start_index), [600, 1260, 1920]);
+});
+
 test('labels back-to-back recovery steps so Intervals keeps their boundaries', () => {
   const rows = [
     { start_index: 0, end_index: 3, work: false },
