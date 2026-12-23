@@ -202,7 +202,8 @@ public class IntervalsActivityFeedService {
                         intervalsMirrorService.saveActivity(uid, activity);
                         String actId = activity.path("id").asText("");
                         intervalsMirrorService.saveStreams(uid, actId,
-                                streamsMap.get(actId), activity.get("icu_intervals"));
+                                streamsMap.get(actId), activity.get("icu_intervals"),
+                                activity.path("type").asText(null));
                     }
                     log.info("Mirror was empty for user {} — persisted {} activities + streams to local mirror",
                             username, activitiesNode.size());

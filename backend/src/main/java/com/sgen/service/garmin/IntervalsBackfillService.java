@@ -90,7 +90,7 @@ public class IntervalsBackfillService {
     private long safeSum(Long v) { return v != null ? v : 0; }
 
     /** Fetch + store streams and icu_intervals for one activity (rate-limited). */
-    private void fetchAndPersistStreams(ApiContext ctx, Long userId, String activityId) {
+    private void fetchAndPersistStreams(ApiContext ctx, Long userId, String activityId, String activityType) {
         if (activityId.isBlank()) return;
         try {
             String streamsJson = intervalsApi.getString(ctx.client, "/api/v1/activity/{id}/streams", activityId);
@@ -100,7 +100,8 @@ public class IntervalsBackfillService {
             } catch (Exception e) { log.debug("No intervals for {}: {}", activityId, e.getMessage()); }
             mirrorService.saveStreams(userId, activityId,
                     streamsJson != null ? objectMapper.readTree(streamsJson) : null,
-                    intervalsJson != null ? objectMapper.readTree(intervalsJson) : null);
+                    intervalsJson != null ? objectMapper.readTree(intervalsJson) : null,
+                    activityType);
         } catch (Exception e) {
             log.warn("Backfill streams for {} failed: {}", activityId, e.getMessage());
         }
@@ -176,7 +177,7 @@ public class IntervalsBackfillService {
                     for (JsonNode a : acts) {
                         if (cancelled(username, gen)) break;
                         mirrorService.saveActivity(ctx.user.getId(), a);
-                        fetchAndPersistStreams(ctx, ctx.user.getId(), a.path("id").asText(""));
+                        fetchAndPersistStreams(ctx, ctx.user.getId(), a.path("id").asText(""), a.path("type").asText(null));
                     }
                     if (cancelled(username, gen)) break;
                     fetchAndPersistEvents(ctx, ctx.user.getId(), oldest, fNewest);

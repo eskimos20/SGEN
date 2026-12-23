@@ -24,9 +24,20 @@ public final class GpsTrackTrimmer {
 
     private GpsTrackTrimmer() {}
 
+    /** Virtual-world positions carry no real-world privacy risk. Accepts both
+     *  Intervals types (VirtualRide) and Garmin enums (VIRTUAL_RIDE). */
+    public static boolean isVirtualActivity(String activityType) {
+        return activityType != null && activityType.toLowerCase().startsWith("virtual");
+    }
+
     /** Trim a normalized streams object ({time:[], latlng:[ [lat,lng], ... ]}). */
     public static void trimNormalized(JsonNode streams) {
-        if (streams == null || !streams.isObject()) return;
+        trimNormalized(streams, null);
+    }
+
+    /** Trim a normalized streams object unless the activity is virtual. */
+    public static void trimNormalized(JsonNode streams, String activityType) {
+        if (isVirtualActivity(activityType) || streams == null || !streams.isObject()) return;
         JsonNode time = streams.get("time");
         JsonNode latlng = streams.get("latlng");
         if (latlng instanceof ArrayNode arr) {
@@ -39,7 +50,12 @@ public final class GpsTrackTrimmer {
      *  The latlng stream is dual-channel: data = lat series, data2 = lng series,
      *  one point per index — both channels are nulled together. */
     public static void trimStreamsArray(JsonNode streams) {
-        if (streams == null || !streams.isArray()) return;
+        trimStreamsArray(streams, null);
+    }
+
+    /** Trim an Intervals-format streams array unless the activity is virtual. */
+    public static void trimStreamsArray(JsonNode streams, String activityType) {
+        if (isVirtualActivity(activityType) || streams == null || !streams.isArray()) return;
         ArrayNode timeData = null, latlngData = null, latlngData2 = null;
         for (JsonNode el : streams) {
             if (!(el.get("data") instanceof ArrayNode data)) continue;
@@ -60,7 +76,12 @@ public final class GpsTrackTrimmer {
 
     /** Trim a map payload's latlngs array ([lat,lng] pairs, no time axis). */
     public static void trimLatlngs(JsonNode latlngs) {
-        if (latlngs instanceof ArrayNode arr) trimByCount(arr);
+        trimLatlngs(latlngs, null);
+    }
+
+    /** Trim a map payload's latlngs array unless the activity is virtual. */
+    public static void trimLatlngs(JsonNode latlngs, String activityType) {
+        if (!isVirtualActivity(activityType) && latlngs instanceof ArrayNode arr) trimByCount(arr);
     }
 
     private static void trimByTime(ArrayNode time, ArrayNode latlng) {

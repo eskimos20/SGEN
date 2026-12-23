@@ -73,7 +73,7 @@ public class GarminActivityMapper {
         JsonNode samples = item.path("samples");
         if (samples.isArray() && samples.size() > 0) {
             ObjectNode streams = buildStreams(samples, summary);
-            saveStreams(act.getId(), streams, samples.size());
+            saveStreams(act.getId(), streams, samples.size(), act.getActivityType());
             applyStreamDerivedMetrics(act, streams);
             detectIntervals(act, item.path("laps"), streams);
             if (!Boolean.TRUE.equals(act.getLoadOverridden())) {
@@ -193,8 +193,8 @@ public class GarminActivityMapper {
         return out;
     }
 
-    private void saveStreams(Long activityId, ObjectNode streams, int sampleCount) {
-        GpsTrackTrimmer.trimNormalized(streams);
+    private void saveStreams(Long activityId, ObjectNode streams, int sampleCount, String activityType) {
+        GpsTrackTrimmer.trimNormalized(streams, activityType);
         GarminActivityStreams entity = streamsRepository.findById(activityId)
                 .orElse(GarminActivityStreams.builder().activityId(activityId).build());
         entity.setStreamsJson(streams.toString());

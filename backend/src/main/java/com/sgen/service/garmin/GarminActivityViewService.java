@@ -92,7 +92,7 @@ public class GarminActivityViewService {
         if (streams != null) {
             details.put("powerCurve", CurveCalculator.curve(streams.get("watts")));
             details.put("hrCurve", CurveCalculator.curve(streams.get("heartrate")));
-            details.put("mapData", mapData(streams));
+            details.put("mapData", mapData(streams, act.getActivityType()));
             ObjectNode zones = zoneTimeCalculator.compute(streams, userId, act.getSportType(), intervalsType);
             if (zones.has("icu_zone_times")) {
                 ((ObjectNode) details.get("activity")).set("icu_zone_times", zones.get("icu_zone_times"));
@@ -116,12 +116,12 @@ public class GarminActivityViewService {
         return null;
     }
 
-    private ObjectNode mapData(JsonNode streams) {
+    private ObjectNode mapData(JsonNode streams, String activityType) {
         ObjectNode map = objectMapper.createObjectNode();
         // Frontend reads mapData.latlngs (same key as the Intervals /map payload).
         // Trim again at serve time — time-based, so already-trimmed stored
         // streams are unaffected (same window, already-null points stay null).
-        GpsTrackTrimmer.trimNormalized(streams);
+        GpsTrackTrimmer.trimNormalized(streams, activityType);
         // Only claim a map when at least two valid [lat,lng] pairs exist —
         // indoor sessions (strength etc.) store all-null latlng samples and
         // the frontend would otherwise render an empty Route Map box.

@@ -162,7 +162,8 @@ public class IntervalsMirrorService {
                 } catch (Exception e) { log.debug("No intervals for {}: {}", aid, e.getMessage()); }
                 saveStreams(userId, aid,
                         streamsJson != null ? objectMapper.readTree(streamsJson) : null,
-                        intervalsJson != null ? objectMapper.readTree(intervalsJson) : null);
+                        intervalsJson != null ? objectMapper.readTree(intervalsJson) : null,
+                        node.path("type").asText(null));
             } catch (Exception e) {
                 log.debug("Top-up streams hydration skipped for {}: {}", aid, e.getMessage());
             }
@@ -312,12 +313,18 @@ public class IntervalsMirrorService {
 
     /** Persist already-fetched streams/intervals JSON for one activity. */
     public void saveStreams(Long userId, String activityId, JsonNode streams, JsonNode intervals) {
+        saveStreams(userId, activityId, streams, intervals, null);
+    }
+
+    /** Persist already-fetched streams/intervals JSON for one activity. */
+    public void saveStreams(Long userId, String activityId, JsonNode streams, JsonNode intervals, String activityType) {
         if (activityId == null || activityId.isBlank() || (streams == null && intervals == null)) return;
         try {
             var row = streamsRepository.findByUserIdAndActivityId(userId, activityId)
                     .orElseGet(() -> IntervalsActivityStreams.builder().userId(userId).activityId(activityId).build());
             if (streams != null) {
-                GpsTrackTrimmer.trimStreamsArray(streams);
+                String trimType = activityType != null ? activityType : activityTypeFor(userId, activityId);
+                GpsTrackTrimmer.trimStreamsArray(streams, trimType);
                 sanitizePayloadPii(streams);
                 row.setStreamsJson(objectMapper.writeValueAsString(streams));
                 // Precompute per-activity curves at persist time so curve history
@@ -344,6 +351,18 @@ public class IntervalsMirrorService {
             }
         } catch (Exception e) {
             log.debug("Mirror persist streams for {} failed: {}", activityId, e.getMessage());
+        }
+    }
+
+    /** Activity type used to decide whether GPS trimming applies. */
+    private String activityTypeFor(Long userId, String activityId) {
+        try {
+            var row = activityRepository.findByUserIdAndActivityId(userId, activityId).orElse(null);
+            if (row == null) return null;
+            if (row.getActivityType() != null && !row.getActivityType().isBlank()) return row.getActivityType();
+            return objectMapper.readTree(row.getPayloadJson()).path("type").asText(null);
+        } catch (Exception e) {
+            return null;
         }
     }
 

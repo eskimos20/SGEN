@@ -67,6 +67,7 @@ public class IntervalsActivityDetailService {
             log.error("Failed to fetch activity {}: {}", activityId, e.getMessage(), e);
             details.put("activityError", e.getMessage());
         }
+        String activityType = activityType(details);
 
         try {
             JsonNode[] streamsNodeRef = new JsonNode[1];
@@ -85,7 +86,7 @@ public class IntervalsActivityDetailService {
                     streamsMap.put(field, streamsNodeRef[0].get(field));
                 });
                 log.debug("Streams object format for {} with fields: {}", activityId, availableStreams);
-                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsNodeRef[0]);
+                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsNodeRef[0], activityType);
             } else if (streamsNodeRef[0].isArray()) {
                 // Array format: [{"type": "velocity", "data": [...]}, ...]
                 log.debug("Streams array format for {} with {} elements", activityId, streamsNodeRef[0].size());
@@ -107,7 +108,7 @@ public class IntervalsActivityDetailService {
                     streamsWrapper.set(entry.getKey(), entry.getValue());
                 }
                 // Replace the array with our wrapper object for easier processing
-                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsWrapper);
+                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsWrapper, activityType);
                 details.put("streams", streamsWrapper);
                 streamsNodeRef[0] = streamsWrapper;
             }
@@ -153,7 +154,7 @@ public class IntervalsActivityDetailService {
                 JsonNode mapData = objectMapper.readTree(mapJson);
                 if (mapData instanceof com.fasterxml.jackson.databind.node.ObjectNode mo
                         && mo.get("latlngs") != null) {
-                    com.sgen.service.garmin.GpsTrackTrimmer.trimLatlngs(mo.get("latlngs"));
+                    com.sgen.service.garmin.GpsTrackTrimmer.trimLatlngs(mo.get("latlngs"), activityType);
                 }
                 details.put("mapData", mapData);
             }
@@ -164,6 +165,12 @@ public class IntervalsActivityDetailService {
         addPaceCurve(activityId, details, (JsonNode) details.get("streams"));
 
         return details;
+    }
+
+    private String activityType(Map<String, Object> details) {
+        return details.get("activity") instanceof JsonNode activity
+                ? activity.path("type").asText(null)
+                : null;
     }
 
     /** Same details shape as the API path, built entirely from mirror rows. */
@@ -188,7 +195,7 @@ public class IntervalsActivityDetailService {
             // No lazy Intervals healing — the backfill importer owns the mirror.
             ObjectNode normalized = normalizeStreams(streams);
             if (normalized != null) {
-                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(normalized);
+                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(normalized, activity.path("type").asText(null));
                 details.put("streams", normalized);
                 details.put("powerCurve", com.sgen.service.garmin.CurveCalculator.curve(normalized.get("watts")));
                 details.put("hrCurve", com.sgen.service.garmin.CurveCalculator.curve(normalized.get("heartrate")));
