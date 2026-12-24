@@ -6,6 +6,7 @@ import com.sgen.service.IntervalsClientFactory.ApiContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.reactive.function.client.WebClient;
 
 import java.util.ArrayList;
@@ -139,6 +140,7 @@ public class IntervalsIntervalService {
      * streams. Returns the stored intervals in the icu_intervals array
      * shape the frontend renders.
      */
+    @Transactional
     public JsonNode updateLocalGarminIntervals(String username, String activityId,
                                              List<Map<String, Object>> intervals) throws Exception {
         Long uid = userService.getUserEntityByUsername(username).getId();
