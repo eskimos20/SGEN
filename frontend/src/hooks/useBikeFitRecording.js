@@ -1,9 +1,21 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { detectSupportedCodecs, detectSupportedProfiles, sleep, stopStream } from '../utils/cameraCapabilities';
+import {
+  pickPreferredCamera,
+  deriveResolutions,
+  deriveFpsValues,
+  profileForResolution,
+  profileForFps
+} from '../utils/recordingProfiles';
+import { useVideoRecorder } from './useVideoRecorder';
 
-/* ================================
-   HOOK
-================================ */
+/**
+ * Camera side of bike-fit recording: device enumeration (with the
+ * permission dance browsers require before labels appear), resolution/fps
+ * profile detection per camera, and stream start/stop. The MediaRecorder
+ * lifecycle lives in useVideoRecorder; profile derivations in
+ * utils/recordingProfiles.
+ */
 export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
   const [stream, setStream] = useState(null);
 
@@ -12,27 +24,33 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
 
   const [supportedProfiles, setSupportedProfiles] = useState([]);
   const [selectedProfile, setSelectedProfile] = useState(null);
-  
+
   const [supportedCodecs, setSupportedCodecs] = useState([]);
-
-  const [isRecording, setIsRecording] = useState(false);
-
-  const [recordingTime, setRecordingTime] = useState(0);
-  const [recordingDuration, setRecordingDuration] = useState(30);
-  const [startDelay, setStartDelay] = useState(5);
-  const [countdown, setCountdown] = useState(0);
-
-  const mediaRecorderRef = useRef(null);
-  const chunksRef = useRef([]);
-  const countdownIntervalRef = useRef(null);
-  const recordingIntervalRef = useRef(null);
-  const recordingStartRef = useRef(0);
 
   const profileCacheRef = useRef({});
   const detectingRef = useRef(false);
   const latestCameraRef = useRef(selectedCamera);
   latestCameraRef.current = selectedCamera;
   const initRef = useRef(false);
+  const stopCameraRef = useRef(() => {});
+
+  const recorder = useVideoRecorder(
+    stream,
+    selectedProfile,
+    onRecordingComplete,
+    () => stopCameraRef.current()
+  );
+
+  /* ================================
+     STOP CAMERA
+  ================================= */
+  const stopCamera = () => {
+    recorder.clearTimers();
+    if (stream) stopStream(stream);
+    setStream(null);
+    recorder.setIsRecording(false);
+  };
+  stopCameraRef.current = stopCamera;
 
   /* ================================
      INIT (lazy - only on demand)
@@ -41,14 +59,13 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
   // called (e.g. when the Record tab is opened), so the camera light does not
   // turn on for users who only upload/analyze videos.
   useEffect(() => {
-    return () => stopCamera();
+    return () => stopCameraRef.current();
   }, []);
 
   const initCamera = useCallback(async () => {
     if (initRef.current) return;
     initRef.current = true;
     try {
-      // Detect supported codecs
       const codecs = detectSupportedCodecs();
       setSupportedCodecs(codecs);
 
@@ -68,17 +85,13 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
       if (!navigator.mediaDevices) {
         throw new Error('Camera access is unavailable over plain HTTP. Please access this page via HTTPS or localhost.');
       }
-      // First enumerate without permission to see device count
-      const devicesBeforePerm = await navigator.mediaDevices.enumerateDevices();
-      const camsBeforePerm = devicesBeforePerm.filter(d => d.kind === 'videoinput');
-      
       // Request permission - this is crucial for getting all cameras
       // Chrome on macOS sometimes needs multiple permission requests to see all cameras
-      const permStream = await navigator.mediaDevices.getUserMedia({ 
-        video: true 
+      const permStream = await navigator.mediaDevices.getUserMedia({
+        video: true
       });
       stopStream(permStream);
-      
+
       // Small delay to ensure permission is fully granted
       await sleep(200);
 
@@ -90,34 +103,34 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
       if (cams.length === 1) {
         // Strategy 1: Try facingMode 'user' for built-in camera
         try {
-          const userStream = await navigator.mediaDevices.getUserMedia({ 
-            video: { facingMode: 'user' } 
+          const userStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user' }
           });
           stopStream(userStream);
           await sleep(200);
-          
+
           devices = await navigator.mediaDevices.enumerateDevices();
           cams = devices.filter(d => d.kind === 'videoinput');
         } catch (err) {
           // facingMode user failed
         }
-        
+
         // Strategy 2: Try facingMode 'environment' for external camera
         if (cams.length === 1) {
           try {
-            const envStream = await navigator.mediaDevices.getUserMedia({ 
-              video: { facingMode: 'environment' } 
+            const envStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'environment' }
             });
             stopStream(envStream);
             await sleep(200);
-            
+
             devices = await navigator.mediaDevices.enumerateDevices();
             cams = devices.filter(d => d.kind === 'videoinput');
           } catch (err) {
             // facingMode environment failed
           }
         }
-        
+
         // Further deviceId probing is redundant: the permission prompt and
         // facingMode attempts above already expose all labeled cameras.
       }
@@ -130,18 +143,7 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
       setAvailableCameras(cams);
 
       if (!selectedCamera && cams.length > 0) {
-        // Prefer 4K/BRIO cameras, then external cameras, then built-in
-        const preferred = 
-          cams.find(c => 
-            c.label.toLowerCase().includes('brio') ||
-            c.label.toLowerCase().includes('4k')
-          ) ||
-          cams.find(c => 
-            c.label.toLowerCase().includes('usb') ||
-            c.label.toLowerCase().includes('external')
-          ) ||
-          cams[0];
-        
+        const preferred = pickPreferredCamera(cams);
         setSelectedCamera(preferred.deviceId);
       }
     } catch (err) {
@@ -151,7 +153,7 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
   };
 
   /* ================================
-     PROFILE DETECTION (FIXED)
+     PROFILE DETECTION
   ================================= */
   useEffect(() => {
     if (!selectedCamera) return;
@@ -219,9 +221,6 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
 
     const mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
 
-    const track = mediaStream.getVideoTracks()[0];
-    const settings = track.getSettings();
-
     setStream(mediaStream);
 
     if (videoRef?.current) {
@@ -231,191 +230,39 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
   }, [selectedCamera, selectedProfile]);
 
   /* ================================
-     STOP CAMERA
+     UI HELPERS — pure derivations
   ================================= */
-  const stopCamera = () => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    if (recordingIntervalRef.current) {
-      clearInterval(recordingIntervalRef.current);
-      recordingIntervalRef.current = null;
-    }
-    if (stream) stopStream(stream);
-    setStream(null);
-    setIsRecording(false);
-  };
-
-  /* ================================
-     RECORDING
-  ================================= */
-  const startRecording = () => {
-    if (!stream) return;
-
-    if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
-    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current);
-
-    setCountdown(startDelay);
-    setRecordingTime(0);
-    setIsRecording(true);
-
-    countdownIntervalRef.current = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) {
-          clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
-          startActualRecording();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-  };
-
-  const startActualRecording = () => {
-    chunksRef.current = [];
-
-    const recorder = new MediaRecorder(stream, {
-      mimeType: MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm'
-    });
-
-    mediaRecorderRef.current = recorder;
-
-    recorder.ondataavailable = e => {
-      if (e.data.size > 0) chunksRef.current.push(e.data);
-    };
-
-    recorder.onstop = () => {
-      if (recordingIntervalRef.current) {
-        clearInterval(recordingIntervalRef.current);
-        recordingIntervalRef.current = null;
-      }
-      if (countdownIntervalRef.current) {
-        clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-      }
-
-      const blob = new Blob(chunksRef.current, { type: 'video/webm' });
-      const url = URL.createObjectURL(blob);
-
-      stopCamera();
-
-      setIsRecording(false);
-
-      const recordedDuration = (Date.now() - recordingStartRef.current) / 1000;
-      onRecordingComplete?.(url, selectedProfile?.fps, recordedDuration);
-    };
-
-    recorder.start(100);
-
-    const start = Date.now();
-    recordingStartRef.current = start;
-
-    recordingIntervalRef.current = setInterval(() => {
-      const sec = Math.floor((Date.now() - start) / 1000);
-      setRecordingTime(sec);
-
-      if (sec >= recordingDuration) {
-        clearInterval(recordingIntervalRef.current);
-        recordingIntervalRef.current = null;
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      }
-    }, 1000);
-  };
-
-  const stopRecording = () => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    if (recordingIntervalRef.current) {
-      clearInterval(recordingIntervalRef.current);
-      recordingIntervalRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-    setIsRecording(false);
-  };
-
-  /* ================================
-     UI HELPERS
-  ================================= */
-  // Only show resolutions that have at least one working FPS
-  const resolutionMap = new Map();
-  supportedProfiles.forEach(p => {
-    const key = `${p.width}x${p.height}`;
-    if (!resolutionMap.has(key)) {
-      resolutionMap.set(key, { width: p.width, height: p.height });
-    }
-  });
-  
-  const availableResolutions = Array.from(resolutionMap.values())
-    .sort((a, b) => (b.width * b.height) - (a.width * a.height))
-    .map(r => ({
-      value: `${r.width}x${r.height}`,
-      label: `${r.width}×${r.height}`
-    }));
-
-  // Only show FPS values that actually work for the selected resolution
-  const availableFpsValues = selectedProfile
-    ? supportedProfiles
-        .filter(p =>
-          p.width === selectedProfile.width &&
-          p.height === selectedProfile.height
-        )
-        .sort((a, b) => b.fps - a.fps)
-        .map(p => ({
-          value: p.fps,
-          label: `${p.fps} fps`
-        }))
-    : [];
+  const availableResolutions = deriveResolutions(supportedProfiles);
+  const availableFpsValues = deriveFpsValues(supportedProfiles, selectedProfile);
 
   /* ================================
      BACKWARD COMPATIBILITY
   ================================= */
-  const selectedResolution = selectedProfile 
+  const selectedResolution = selectedProfile
     ? `${selectedProfile.width}x${selectedProfile.height}`
     : '';
-    
-  const selectedFps = selectedProfile 
+
+  const selectedFps = selectedProfile
     ? selectedProfile.fps.toString()
     : '';
-    
+
   const setSelectedResolution = (resolutionStr) => {
-    if (!resolutionStr) return;
-    const [width, height] = resolutionStr.split('x').map(Number);
-    const profile = supportedProfiles.find(p => p.width === width && p.height === height);
-    if (profile) {
-      setSelectedProfile(profile);
-    }
+    const profile = profileForResolution(supportedProfiles, resolutionStr);
+    if (profile) setSelectedProfile(profile);
   };
-  
+
   const setSelectedFps = (fpsStr) => {
-    if (!fpsStr || !selectedProfile) return;
-    const fps = parseInt(fpsStr);
-    const profile = supportedProfiles.find(p => 
-      p.width === selectedProfile.width && 
-      p.height === selectedProfile.height && 
-      p.fps === fps
-    );
-    if (profile) {
-      setSelectedProfile(profile);
-    }
+    const profile = profileForFps(supportedProfiles, selectedProfile, fpsStr);
+    if (profile) setSelectedProfile(profile);
   };
-  
+
   const cameraCapabilities = selectedProfile ? {
     resolution: `${selectedProfile.width}x${selectedProfile.height}`,
     fps: selectedProfile.fps,
-    maxResolution: supportedProfiles.length > 0 
+    maxResolution: supportedProfiles.length > 0
       ? `${supportedProfiles[0].width}x${supportedProfiles[0].height}`
       : 'Unknown',
-    maxFps: supportedProfiles.length > 0 
+    maxFps: supportedProfiles.length > 0
       ? supportedProfiles[0].fps
       : 'Unknown'
   } : null;
@@ -433,7 +280,7 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
     supportedProfiles,
     selectedProfile,
     setSelectedProfile,
-    
+
     // Backward compatibility
     selectedResolution,
     setSelectedResolution,
@@ -446,17 +293,17 @@ export const useBikeFitRecording = (videoRef, onRecordingComplete) => {
     startCamera,
     stopCamera,
 
-    startRecording,
-    stopRecording,
+    startRecording: recorder.startRecording,
+    stopRecording: recorder.stopRecording,
 
-    isRecording,
-    recordingTime,
-    recordingDuration,
-    setRecordingDuration,
+    isRecording: recorder.isRecording,
+    recordingTime: recorder.recordingTime,
+    recordingDuration: recorder.recordingDuration,
+    setRecordingDuration: recorder.setRecordingDuration,
 
-    countdown,
-    startDelay,
-    setStartDelay,
+    countdown: recorder.countdown,
+    startDelay: recorder.startDelay,
+    setStartDelay: recorder.setStartDelay,
 
     availableResolutions,
     availableFpsValues
