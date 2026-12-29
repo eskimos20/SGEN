@@ -139,8 +139,6 @@ public class IntervalsService {
             }
             throw e;
         }
-        String athleteId = ctx.user.getIntervalsAthleteId();
-        WebClient client = ctx.client;
         Map<String, Object> allData = new ConcurrentHashMap<>();
         final Map<String, JsonNode> streamsMap = new ConcurrentHashMap<>();
         // Activity ids whose FTP/VO2 analysis already ran — DB-derived
@@ -154,7 +152,23 @@ public class IntervalsService {
             log.info("User {} has active Garmin connection — local Garmin activities will take precedence in merge", ctx.user.getUsername());
         }
 
-        // Activities (with per-activity intervals fetched concurrently)
+        fetchTopLevelData(ctx, oldest, newest, analyze, garminConnected, allData, streamsMap);
+
+        if (analyze) queueStreamAnalysis(ctx, garminConnected, allData, streamsMap, analyzed);
+
+        syncLocalTrainingModel(ctx.user.getId(), ctx, oldest, newest, allData);
+
+        allData.put("fetchedAt", java.time.LocalDateTime.now().toString());
+        allData.put("dateRange", Map.of("oldest", oldest, "newest", newest));
+        allData.put("athleteId", ctx.user.getIntervalsAthleteId());
+        return allData;
+    }
+
+    /** Kick off the four independent top-level fetches concurrently and
+     *  join them into allData: activities, athlete, sport settings, events. */
+    private void fetchTopLevelData(ApiContext ctx, String oldest, String newest, boolean analyze,
+                                   boolean garminConnected, Map<String, Object> allData,
+                                   Map<String, JsonNode> streamsMap) {
         CompletableFuture<JsonNode> activitiesFuture = CompletableFuture.supplyAsync(
                 () -> activityFeedService.fetch(ctx, oldest, newest, garminConnected, analyze, streamsMap),
                 executorService);
@@ -173,32 +187,9 @@ public class IntervalsService {
                         "sport settings"),
                 executorService);
 
-        // Events
-        CompletableFuture<JsonNode> eventsFuture = CompletableFuture.supplyAsync(() -> {
-            var from = java.time.LocalDateTime.parse(oldest + "T00:00:00");
-            var to = java.time.LocalDateTime.parse(newest + "T23:59:59");
-            if (garminConnected) {
-                // Local DB is the calendar master — Intervals is a write
-                // destination only, never a read source.
-                log.debug("SOURCE=DB user {} events served from local mirror", ctx.user.getUsername());
-                var rows = intervalsEventRepository
-                        .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(ctx.user.getId(), from, to);
-                var arr = com.sgen.util.JsonPayloads.toPayloadArray(
-                        rows, r -> r.getPayloadJson(), objectMapper);
-                return arr;
-            }
-            try {
-                return intervalsApi.getJson(client,
-                        uriBuilder -> uriBuilder.path("/api/v1/athlete/{id}/events")
-                                .queryParam("oldest", oldest).queryParam("newest", newest)
-                                .build(athleteId));
-            } catch (Exception e) {
-                log.error("Failed to fetch events: {}", e.getMessage(), e);
-                return null;
-            }
-        }, executorService);
+        CompletableFuture<JsonNode> eventsFuture = CompletableFuture.supplyAsync(
+                () -> fetchEvents(ctx, oldest, newest, garminConnected), executorService);
 
-        // Wait for all four independent top-level fetches
         try {
             CompletableFuture.allOf(activitiesFuture, athleteFuture, sportSettingsFuture, eventsFuture).join();
             allData.put("activities", activitiesFuture.getNow(null));
@@ -218,84 +209,114 @@ public class IntervalsService {
         } catch (Exception e) {
             log.error("Failed to fetch dashboard data: {}", e.getMessage(), e);
         }
+    }
 
-        // FTP / VO2Max analysis — only runs for the Statistics/Search view,
-        // not on plain dashboard/fitness-period fetches.
-        if (analyze) try {
+    private JsonNode fetchEvents(ApiContext ctx, String oldest, String newest, boolean garminConnected) {
+        if (garminConnected) {
+            // Local DB is the calendar master — Intervals is a write
+            // destination only, never a read source.
+            log.debug("SOURCE=DB user {} events served from local mirror", ctx.user.getUsername());
+            var from = java.time.LocalDateTime.parse(oldest + "T00:00:00");
+            var to = java.time.LocalDateTime.parse(newest + "T23:59:59");
+            var rows = intervalsEventRepository
+                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(ctx.user.getId(), from, to);
+            return com.sgen.util.JsonPayloads.toPayloadArray(
+                    rows, r -> r.getPayloadJson(), objectMapper);
+        }
+        try {
+            return intervalsApi.getJson(ctx.client,
+                    uriBuilder -> uriBuilder.path("/api/v1/athlete/{id}/events")
+                            .queryParam("oldest", oldest).queryParam("newest", newest)
+                            .build(ctx.user.getIntervalsAthleteId()));
+        } catch (Exception e) {
+            log.error("Failed to fetch events: {}", e.getMessage(), e);
+            return null;
+        }
+    }
+
+    /** FTP/VO2Max stream analysis for not-yet-analyzed activities. Runs in
+     *  the background — submission is all this method does. */
+    private void queueStreamAnalysis(ApiContext ctx, boolean garminConnected,
+                                     Map<String, Object> allData, Map<String, JsonNode> streamsMap,
+                                     Set<String> analyzed) {
+        try {
             JsonNode activitiesNode = (JsonNode) allData.get("activities");
             JsonNode athleteNode = (JsonNode) allData.get("athlete");
-            if (activitiesNode != null && activitiesNode.isArray() && athleteNode != null) {
-                double tempWeight = athleteNode.path("icu_weight").asDouble(0);
-                if (tempWeight <= 0) tempWeight = athleteNode.path("weight").asDouble(0);
-                final double weightKg = tempWeight;
+            if (activitiesNode == null || !activitiesNode.isArray() || athleteNode == null) return;
 
-                // Activities already analyzed (stored in activity_analysis)
-                // are skipped permanently — analysis runs once at storage time.
-                analyzed.addAll(activityAnalysisService.findAnalyzedIds(ctx.user.getId()));
+            double tempWeight = athleteNode.path("icu_weight").asDouble(0);
+            if (tempWeight <= 0) tempWeight = athleteNode.path("weight").asDouble(0);
+            final double weightKg = tempWeight;
 
-                Map<String, CompletableFuture<ActivityProcessingResult>> futuresById = new HashMap<>();
-                Map<String, JsonNode> activityById = new HashMap<>();
-                for (JsonNode activity : activitiesNode) {
-                    final String actId = activity.path("id").asText();
-                    if (actId.isEmpty() || analyzed.contains(actId)) continue;
-                    activityById.put(actId, activity);
-                    final JsonNode cachedIntervals = activity.path("icu_intervals").isArray()
-                            ? activity.path("icu_intervals") : null;
-                    final JsonNode cachedStreams = streamsMap.get(actId);
-                    // Garmin-connected: analysis may only run on data already
-                    // in the mirror — processActivity would otherwise fetch
-                    // the activity JSON/streams from Intervals to fill gaps.
-                    if (garminConnected && (cachedIntervals == null || cachedStreams == null)) {
-                        continue;
-                    }
-                    futuresById.put(actId, CompletableFuture.supplyAsync(
-                            () -> analysisService.processActivity(client, actId, weightKg, cachedIntervals, cachedStreams), executorService));
+            // Activities already analyzed (stored in activity_analysis)
+            // are skipped permanently — analysis runs once at storage time.
+            analyzed.addAll(activityAnalysisService.findAnalyzedIds(ctx.user.getId()));
+
+            Map<String, CompletableFuture<ActivityProcessingResult>> futuresById = new HashMap<>();
+            Map<String, JsonNode> activityById = new HashMap<>();
+            for (JsonNode activity : activitiesNode) {
+                final String actId = activity.path("id").asText();
+                if (actId.isEmpty() || analyzed.contains(actId)) continue;
+                activityById.put(actId, activity);
+                final JsonNode cachedIntervals = activity.path("icu_intervals").isArray()
+                        ? activity.path("icu_intervals") : null;
+                final JsonNode cachedStreams = streamsMap.get(actId);
+                // Garmin-connected: analysis may only run on data already
+                // in the mirror — processActivity would otherwise fetch
+                // the activity JSON/streams from Intervals to fill gaps.
+                if (garminConnected && (cachedIntervals == null || cachedStreams == null)) {
+                    continue;
                 }
-                if (!futuresById.isEmpty()) {
-                    log.info("Queuing stream analysis for {} unanalyzed activities (FTP/VO2)", futuresById.size());
-                    activityAnalysisService.submit(() -> {
-                        try {
-                            CompletableFuture.allOf(futuresById.values().toArray(new CompletableFuture[0])).join();
-                            for (var entry : futuresById.entrySet()) {
-                                try {
-                                    String actId = entry.getKey();
-                                    JsonNode activity = activityById.get(actId);
-                                    ActivityProcessingResult result = entry.getValue().get();
-                                    analyzed.add(actId);
-
-                                    // Metadata comes from the activity list node — reliable
-                                    // even when processActivity used cached intervals.
-                                    String actName = activity.path("name").asText("");
-                                    String actType = activity.path("type").asText("");
-                                    String ds = activity.path("start_date_local").asText("");
-                                    java.time.LocalDate actDate = ds.length() >= 10
-                                            ? java.time.LocalDate.parse(ds.substring(0, 10)) : null;
-                                    boolean indoor = activity.path("trainer").asBoolean(false)
-                                            || actType.startsWith("Virtual");
-                                    double best5 = result != null ? result.best5minAvg : 0;
-                                    activityAnalysisService.recordResult(ctx.user.getId(), username, actId,
-                                            actName, actType, actDate, indoor, weightKg, best5);
-                                } catch (Exception e) {
-                                    log.debug("FTP/VO2 analysis skipped for activity {}: {}",
-                                            entry.getKey(), e.getMessage());
-                                }
-                            }
-                        } catch (Exception e) {
-                            log.error("Background FTP/VO2 analysis failed: {}", e.getMessage(), e);
-                        }
-                    });
-                }
+                futuresById.put(actId, CompletableFuture.supplyAsync(
+                        () -> analysisService.processActivity(ctx.client, actId, weightKg, cachedIntervals, cachedStreams), executorService));
             }
+            if (futuresById.isEmpty()) return;
+            log.info("Queuing stream analysis for {} unanalyzed activities (FTP/VO2)", futuresById.size());
+            activityAnalysisService.submit(() -> recordAnalysisResults(ctx, futuresById, activityById, analyzed, weightKg));
         } catch (Exception e) {
             log.error("Failed to calculate FTP/VO2Max: {}", e.getMessage(), e);
         }
+    }
 
-        syncLocalTrainingModel(ctx.user.getId(), ctx, oldest, newest, allData);
+    /** Waits for all analysis futures and records each result. One broken
+     *  activity must not affect the others. */
+    private void recordAnalysisResults(ApiContext ctx,
+                                       Map<String, CompletableFuture<ActivityProcessingResult>> futuresById,
+                                       Map<String, JsonNode> activityById, Set<String> analyzed, double weightKg) {
+        try {
+            CompletableFuture.allOf(futuresById.values().toArray(new CompletableFuture[0])).join();
+            for (var entry : futuresById.entrySet()) {
+                try {
+                    recordAnalysisResult(ctx, entry, activityById.get(entry.getKey()), analyzed, weightKg);
+                } catch (Exception e) {
+                    log.debug("FTP/VO2 analysis skipped for activity {}: {}",
+                            entry.getKey(), e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.error("Background FTP/VO2 analysis failed: {}", e.getMessage(), e);
+        }
+    }
 
-        allData.put("fetchedAt", java.time.LocalDateTime.now().toString());
-        allData.put("dateRange", Map.of("oldest", oldest, "newest", newest));
-        allData.put("athleteId", athleteId);
-        return allData;
+    private void recordAnalysisResult(ApiContext ctx,
+                                      Map.Entry<String, CompletableFuture<ActivityProcessingResult>> entry,
+                                      JsonNode activity, Set<String> analyzed, double weightKg) throws Exception {
+        String actId = entry.getKey();
+        ActivityProcessingResult result = entry.getValue().get();
+        analyzed.add(actId);
+
+        // Metadata comes from the activity list node — reliable
+        // even when processActivity used cached intervals.
+        String actName = activity.path("name").asText("");
+        String actType = activity.path("type").asText("");
+        String ds = activity.path("start_date_local").asText("");
+        java.time.LocalDate actDate = ds.length() >= 10
+                ? java.time.LocalDate.parse(ds.substring(0, 10)) : null;
+        boolean indoor = activity.path("trainer").asBoolean(false)
+                || actType.startsWith("Virtual");
+        double best5 = result != null ? result.best5minAvg : 0;
+        activityAnalysisService.recordResult(ctx.user.getId(), ctx.user.getUsername(), actId,
+                actName, actType, actDate, indoor, weightKg, best5);
     }
 
     /** Trailing days the local fitness model always keeps current — the

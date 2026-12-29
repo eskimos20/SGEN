@@ -19,7 +19,8 @@ import java.util.Map;
 /**
  * Activity detail view — single-activity payload with streams, power/pace
  * curves and map data. Garmin-connected users are served from the local
- * mirror with lazy Intervals healing of missing pieces.
+ * mirror only; missing pieces stay missing until the backfill importer
+ * populates them.
  */
 @Service
 @RequiredArgsConstructor
@@ -69,65 +70,60 @@ public class IntervalsActivityDetailService {
         }
         String activityType = activityType(details);
 
+        fetchStreams(client, activityId, activityType, details);
+        enrichIntervals(details);
+        fetchPowerCurve(client, activityId, details);
+        fetchMapData(client, activityId, activityType, details);
+        addPaceCurve(activityId, details, (JsonNode) details.get("streams"));
+
+        return details;
+    }
+
+    /** Streams in either Intervals format, normalized to {type→data} and
+     *  GPS-trimmed. Stored under "streams" in details when successful. */
+    private void fetchStreams(WebClient client, String activityId, String activityType,
+                              Map<String, Object> details) {
         try {
-            JsonNode[] streamsNodeRef = new JsonNode[1];
-            streamsNodeRef[0] = intervalsApi.getJson(client, "/api/v1/activity/{id}/streams", activityId);
-            JsonNode streamsNode = streamsNodeRef[0];
-            details.put("streams", streamsNode);
-            
-            // Log available streams for debugging and handle both formats
-            List<String> availableStreams = new ArrayList<>();
-            Map<String, JsonNode> streamsMap = new HashMap<>();
-            
-            if (streamsNodeRef[0].isObject()) {
+            JsonNode streamsNode = intervalsApi.getJson(client, "/api/v1/activity/{id}/streams", activityId);
+
+            if (streamsNode.isObject()) {
                 // Object format: {"velocity_smooth": [...], "distance": [...]}
-                streamsNodeRef[0].fieldNames().forEachRemaining(field -> {
-                    availableStreams.add(field);
-                    streamsMap.put(field, streamsNodeRef[0].get(field));
-                });
-                log.debug("Streams object format for {} with fields: {}", activityId, availableStreams);
-                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsNodeRef[0], activityType);
-            } else if (streamsNodeRef[0].isArray()) {
+                log.debug("Streams object format for {} with fields: {}", activityId, streamsNode.size());
+                com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsNode, activityType);
+                details.put("streams", streamsNode);
+            } else if (streamsNode.isArray()) {
                 // Array format: [{"type": "velocity", "data": [...]}, ...]
-                log.debug("Streams array format for {} with {} elements", activityId, streamsNodeRef[0].size());
-                for (JsonNode streamElement : streamsNodeRef[0]) {
+                ObjectNode streamsWrapper = objectMapper.createObjectNode();
+                List<String> availableStreams = new ArrayList<>();
+                for (JsonNode streamElement : streamsNode) {
                     String type = streamElement.path("type").asText("");
-                    if (!type.isEmpty()) {
-                        availableStreams.add(type);
-                        // Store the data array directly
-                        if (streamElement.has("data")) {
-                            streamsMap.put(type, streamElement.get("data"));
-                        }
+                    if (type.isEmpty()) continue;
+                    availableStreams.add(type);
+                    if (streamElement.has("data")) {
+                        streamsWrapper.set(type, streamElement.get("data"));
                     }
                 }
                 log.debug("Available stream types in array: {}", availableStreams);
-                
-                // Create a wrapper object for the pace calculation to use
-                ObjectNode streamsWrapper = objectMapper.createObjectNode();
-                for (Map.Entry<String, JsonNode> entry : streamsMap.entrySet()) {
-                    streamsWrapper.set(entry.getKey(), entry.getValue());
-                }
-                // Replace the array with our wrapper object for easier processing
                 com.sgen.service.garmin.GpsTrackTrimmer.trimNormalized(streamsWrapper, activityType);
                 details.put("streams", streamsWrapper);
-                streamsNodeRef[0] = streamsWrapper;
             }
-            
         } catch (Exception e) {
             log.warn("Failed to fetch streams for {}: {}", activityId, e.getMessage());
         }
+    }
 
-        // Enrich intervals with start/end HR and HRR from streams (must run after streams are fetched)
-        JsonNode activityNodeForIntervals = (JsonNode) details.get("activity");
-        if (activityNodeForIntervals != null && activityNodeForIntervals.has("icu_intervals")) {
-            JsonNode intervals = activityNodeForIntervals.get("icu_intervals");
-            com.sgen.util.IntervalEnrichment.enrich(intervals, (JsonNode) details.get("streams"));
-            details.put("intervalSummary", intervalsIntervalService.extractIntervalSummary(intervals));
-            Map<String, Object> intervalsWrapper = new HashMap<>();
-            intervalsWrapper.put("icu_intervals", intervals);
-            details.put("intervals", intervalsWrapper);
-        }
+    /** Enrich intervals with start/end HR and HRR from streams (must run
+     *  after streams are fetched). */
+    private void enrichIntervals(Map<String, Object> details) {
+        JsonNode activityNode = (JsonNode) details.get("activity");
+        if (activityNode == null || !activityNode.has("icu_intervals")) return;
+        JsonNode intervals = activityNode.get("icu_intervals");
+        com.sgen.util.IntervalEnrichment.enrich(intervals, (JsonNode) details.get("streams"));
+        details.put("intervalSummary", intervalsIntervalService.extractIntervalSummary(intervals));
+        details.put("intervals", Map.of("icu_intervals", intervals));
+    }
 
+    private void fetchPowerCurve(WebClient client, String activityId, Map<String, Object> details) {
         try {
             details.put("powerCurve",
                     intervalsApi.getJson(client, "/api/v1/activity/{id}/power-curve", activityId));
@@ -146,25 +142,22 @@ public class IntervalsActivityDetailService {
                 log.warn("Failed to fetch power curve for {}: {}", activityId, e.getMessage());
             }
         }
+    }
 
-        // Fetch map data (latlngs for the map)
+    private void fetchMapData(WebClient client, String activityId, String activityType,
+                              Map<String, Object> details) {
         try {
             String mapJson = intervalsApi.getString(client, "/api/v1/activity/{id}/map", activityId);
-            if (mapJson != null && !mapJson.isEmpty()) {
-                JsonNode mapData = objectMapper.readTree(mapJson);
-                if (mapData instanceof com.fasterxml.jackson.databind.node.ObjectNode mo
-                        && mo.get("latlngs") != null) {
-                    com.sgen.service.garmin.GpsTrackTrimmer.trimLatlngs(mo.get("latlngs"), activityType);
-                }
-                details.put("mapData", mapData);
+            if (mapJson == null || mapJson.isEmpty()) return;
+            JsonNode mapData = objectMapper.readTree(mapJson);
+            if (mapData instanceof com.fasterxml.jackson.databind.node.ObjectNode mo
+                    && mo.get("latlngs") != null) {
+                com.sgen.service.garmin.GpsTrackTrimmer.trimLatlngs(mo.get("latlngs"), activityType);
             }
+            details.put("mapData", mapData);
         } catch (Exception e) {
             log.debug("No map data available for activity {}: {}", activityId, e.getMessage());
         }
-
-        addPaceCurve(activityId, details, (JsonNode) details.get("streams"));
-
-        return details;
     }
 
     private String activityType(Map<String, Object> details) {

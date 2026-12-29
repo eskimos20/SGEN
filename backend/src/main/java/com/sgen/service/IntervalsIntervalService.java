@@ -334,165 +334,172 @@ public class IntervalsIntervalService {
             log.info("Computing intervals from streams for activity {} - stream: {}, duration: {}s, count: {}, skipSeconds: {}",
                     activityId, streamType, duration, count, skipSeconds);
 
-            // Streams resolution: local garmin table for garmin_ ids, the
-            // intervals mirror for Garmin-connected users, the API only for
-            // everyone else. No Intervals fetch ever happens for
-            // Garmin-connected users.
-            boolean garminConnected = garminClientFactory.isConnected(uid);
-            JsonNode streams = null;
-            if (activityId != null && activityId.startsWith("garmin_")) {
-                try {
-                    Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-                    var srow = garminActivityStreamsRepository.findByActivityId(gid).orElse(null);
-                    if (srow != null && srow.getStreamsJson() != null) {
-                        streams = objectMapper.readTree(srow.getStreamsJson());
-                    }
-                } catch (NumberFormatException nfe) {
-                    log.debug("Bad garmin activity id {}", activityId);
-                }
-            } else if (garminConnected) {
-                String cached = intervalsMirrorService.findStreamsJson(uid, activityId);
-                if (cached != null) {
-                    streams = com.sgen.util.JsonPayloads.readOrNull(
-                            objectMapper, cached, "activity streams");
-                }
-            }
-            if (streams == null) {
-                if (garminConnected) {
-                    log.debug("No local streams for {} — returning no intervals", activityId);
-                    return new ArrayList<>();
-                }
-                String streamsJson = intervalsApi.getString(
-                        clientFactory.buildContext(userService, username).client,
-                        "/api/v1/activity/{id}/streams", activityId);
-                streams = objectMapper.readTree(streamsJson);
-            }
+            JsonNode streams = resolveStreams(username, uid, activityId);
+            if (streams == null) return new ArrayList<>();
 
-            // Extract time and value streams — both the Intervals array
-            // format [{type,data}] and the normalized object format
-            // {time:[...], watts:[...]} used by locally stored Garmin streams.
-            List<Double> timeData = new ArrayList<>();
-            List<Double> valueData = new ArrayList<>();
-
-            if (streams.isArray()) {
-                for (JsonNode stream : streams) {
-                    String type = stream.path("type").asText();
-                    if ("time".equals(type)) {
-                        JsonNode data = stream.path("data");
-                        if (data.isArray()) {
-                            for (JsonNode d : data) timeData.add(d.asDouble(0));
-                        }
-                    } else if (streamType.equals(type)) {
-                        JsonNode data = stream.path("data");
-                        if (data.isArray()) {
-                            for (JsonNode d : data) valueData.add(d.asDouble(0));
-                        }
-                    }
-                }
-            } else if (streams.isObject()) {
-                JsonNode t = streams.get("time");
-                JsonNode v = streams.get(streamType);
-                if (t != null && t.isArray()) for (JsonNode d : t) timeData.add(d.asDouble(0));
-                if (v != null && v.isArray()) for (JsonNode d : v) valueData.add(d.asDouble(0));
-            }
-
-            if (timeData.isEmpty() || valueData.isEmpty() || timeData.size() != valueData.size()) {
-                log.warn("Invalid stream data for activity {}: time={}, values={}", activityId, timeData.size(), valueData.size());
+            Series series = extractSeries(streams, streamType);
+            if (series.time().isEmpty() || series.values().isEmpty()
+                    || series.time().size() != series.values().size()) {
+                log.warn("Invalid stream data for activity {}: time={}, values={}",
+                        activityId, series.time().size(), series.values().size());
                 return new ArrayList<>();
             }
 
-            // Find all valid windows using sliding window
-            List<Map<String, Object>> allWindows = new ArrayList<>();
-            int n = timeData.size();
-            double windowSeconds = duration != null ? duration : 600;
-            double minWindowSeconds = windowSeconds * 0.9; // Allow 10% tolerance
+            List<Map<String, Object>> allWindows = enumerateWindows(series, duration);
+            applyTimeFilters(allWindows, series.time(), skipSeconds, cooldownSeconds);
+            if (allWindows.isEmpty()) return new ArrayList<>();
 
-            int left = 0;
-            double windowSum = 0;
-
-            for (int right = 0; right < n; right++) {
-                windowSum += valueData.get(right);
-
-                // Shrink window from left while duration exceeds target
-                while (left < right && timeData.get(right) - timeData.get(left) > windowSeconds) {
-                    windowSum -= valueData.get(left);
-                    left++;
-                }
-
-                double actualDuration = timeData.get(right) - timeData.get(left);
-                if (actualDuration >= minWindowSeconds) {
-                    int windowSize = right - left + 1;
-                    double avg = windowSum / windowSize;
-                    Map<String, Object> window = new HashMap<>();
-                    window.put("start_index", left);
-                    window.put("end_index", right);
-                    window.put("average", avg);
-                    window.put("duration", (int) Math.round(actualDuration));
-                    allWindows.add(window);
-                }
-            }
-
-            if (allWindows.isEmpty()) {
-                return new ArrayList<>();
-            }
-
-            // Filter out windows that start before skipSeconds (warmup period)
-            if (skipSeconds != null && skipSeconds > 0) {
-                final double skipTime = skipSeconds;
-                allWindows.removeIf(w -> {
-                    int startIdx = (Integer) w.get("start_index");
-                    return timeData.get(startIdx) < skipTime;
-                });
-            }
-
-            // Filter out windows that end after cooldown period (from the end)
-            if (cooldownSeconds != null && cooldownSeconds > 0 && !allWindows.isEmpty()) {
-                final double totalDuration = timeData.get(timeData.size() - 1);
-                final double cooldownCutoff = totalDuration - cooldownSeconds;
-                allWindows.removeIf(w -> {
-                    int endIdx = (Integer) w.get("end_index");
-                    return timeData.get(endIdx) > cooldownCutoff;
-                });
-            }
-
-            if (allWindows.isEmpty()) {
-                return new ArrayList<>();
-            }
-
-            // Sort by average (descending) first to prioritize best efforts
-            allWindows.sort((a, b) -> Double.compare((Double) b.get("average"), (Double) a.get("average")));
-
-            // Select non-overlapping intervals (highest average first)
-            List<Map<String, Object>> selected = new ArrayList<>();
-            for (Map<String, Object> window : allWindows) {
-                if (selected.size() >= count) break;
-
-                int startIdx = (Integer) window.get("start_index");
-                int endIdx = (Integer) window.get("end_index");
-
-                boolean overlaps = selected.stream().anyMatch(s -> {
-                    int sStart = (Integer) s.get("start_index");
-                    int sEnd = (Integer) s.get("end_index");
-                    return startIdx < sEnd && endIdx > sStart;
-                });
-
-                if (!overlaps) {
-                    selected.add(window);
-                }
-            }
-
-            // Sort selected intervals chronologically by start_index
-            selected.sort((a, b) -> Integer.compare((Integer) a.get("start_index"), (Integer) b.get("start_index")));
+            List<Map<String, Object>> selected = selectNonOverlapping(allWindows, count);
 
             log.info("Found {} intervals for activity {} (requested {}, skip={}s, cooldown={}s)",
                     selected.size(), activityId, count, skipSeconds, cooldownSeconds);
-
             return selected;
 
         } catch (Exception e) {
             log.error("Failed to compute intervals from streams for activity {}: {}", activityId, e.getMessage());
             throw new RuntimeException("Failed to compute intervals: " + e.getMessage());
         }
+    }
+
+    private record Series(List<Double> time, List<Double> values) {}
+
+    /** Streams resolution: local garmin table for garmin_ ids, the
+     *  intervals mirror for Garmin-connected users, the API only for
+     *  everyone else. No Intervals fetch ever happens for
+     *  Garmin-connected users. Null means "no local streams" for a
+     *  Garmin-connected user. */
+    private JsonNode resolveStreams(String username, Long uid, String activityId) throws Exception {
+        boolean garminConnected = garminClientFactory.isConnected(uid);
+        JsonNode streams = null;
+        if (activityId != null && activityId.startsWith("garmin_")) {
+            try {
+                Long gid = Long.parseLong(activityId.substring("garmin_".length()));
+                var srow = garminActivityStreamsRepository.findByActivityId(gid).orElse(null);
+                if (srow != null && srow.getStreamsJson() != null) {
+                    streams = objectMapper.readTree(srow.getStreamsJson());
+                }
+            } catch (NumberFormatException nfe) {
+                log.debug("Bad garmin activity id {}", activityId);
+            }
+        } else if (garminConnected) {
+            streams = com.sgen.util.JsonPayloads.readOrNull(
+                    objectMapper, intervalsMirrorService.findStreamsJson(uid, activityId),
+                    "activity streams");
+        }
+        if (streams == null) {
+            if (garminConnected) {
+                log.debug("No local streams for {} — returning no intervals", activityId);
+                return null;
+            }
+            String streamsJson = intervalsApi.getString(
+                    clientFactory.buildContext(userService, username).client,
+                    "/api/v1/activity/{id}/streams", activityId);
+            streams = objectMapper.readTree(streamsJson);
+        }
+        return streams;
+    }
+
+    /** Extract time and value series — both the Intervals array format
+     *  [{type,data}] and the normalized object format {time:[...],
+     *  watts:[...]} used by locally stored Garmin streams. */
+    private Series extractSeries(JsonNode streams, String streamType) {
+        List<Double> timeData = new ArrayList<>();
+        List<Double> valueData = new ArrayList<>();
+
+        if (streams.isArray()) {
+            for (JsonNode stream : streams) {
+                String type = stream.path("type").asText();
+                JsonNode data = stream.path("data");
+                if (!data.isArray()) continue;
+                if ("time".equals(type)) {
+                    for (JsonNode d : data) timeData.add(d.asDouble(0));
+                } else if (streamType.equals(type)) {
+                    for (JsonNode d : data) valueData.add(d.asDouble(0));
+                }
+            }
+        } else if (streams.isObject()) {
+            JsonNode t = streams.get("time");
+            JsonNode v = streams.get(streamType);
+            if (t != null && t.isArray()) for (JsonNode d : t) timeData.add(d.asDouble(0));
+            if (v != null && v.isArray()) for (JsonNode d : v) valueData.add(d.asDouble(0));
+        }
+        return new Series(timeData, valueData);
+    }
+
+    /** Every sliding window of the target duration (10% tolerance),
+     *  unsorted. */
+    private List<Map<String, Object>> enumerateWindows(Series series, Integer duration) {
+        List<Map<String, Object>> allWindows = new ArrayList<>();
+        List<Double> timeData = series.time();
+        List<Double> valueData = series.values();
+        int n = timeData.size();
+        double windowSeconds = duration != null ? duration : 600;
+        double minWindowSeconds = windowSeconds * 0.9;
+
+        int left = 0;
+        double windowSum = 0;
+
+        for (int right = 0; right < n; right++) {
+            windowSum += valueData.get(right);
+
+            // Shrink window from left while duration exceeds target
+            while (left < right && timeData.get(right) - timeData.get(left) > windowSeconds) {
+                windowSum -= valueData.get(left);
+                left++;
+            }
+
+            double actualDuration = timeData.get(right) - timeData.get(left);
+            if (actualDuration >= minWindowSeconds) {
+                int windowSize = right - left + 1;
+                double avg = windowSum / windowSize;
+                Map<String, Object> window = new HashMap<>();
+                window.put("start_index", left);
+                window.put("end_index", right);
+                window.put("average", avg);
+                window.put("duration", (int) Math.round(actualDuration));
+                allWindows.add(window);
+            }
+        }
+        return allWindows;
+    }
+
+    /** Drop windows inside the warmup (skipSeconds) and cooldown
+     *  (cooldownSeconds from the end) periods. */
+    private void applyTimeFilters(List<Map<String, Object>> allWindows, List<Double> timeData,
+                                  Integer skipSeconds, Integer cooldownSeconds) {
+        if (skipSeconds != null && skipSeconds > 0) {
+            final double skipTime = skipSeconds;
+            allWindows.removeIf(w -> timeData.get((Integer) w.get("start_index")) < skipTime);
+        }
+        if (cooldownSeconds != null && cooldownSeconds > 0 && !allWindows.isEmpty()) {
+            final double cooldownCutoff = timeData.get(timeData.size() - 1) - cooldownSeconds;
+            allWindows.removeIf(w -> timeData.get((Integer) w.get("end_index")) > cooldownCutoff);
+        }
+    }
+
+    /** Highest-average-first selection of non-overlapping windows,
+     *  returned sorted chronologically by start time. */
+    private List<Map<String, Object>> selectNonOverlapping(List<Map<String, Object>> allWindows, Integer count) {
+        allWindows.sort((a, b) -> Double.compare((Double) b.get("average"), (Double) a.get("average")));
+
+        List<Map<String, Object>> selected = new ArrayList<>();
+        for (Map<String, Object> window : allWindows) {
+            if (selected.size() >= count) break;
+
+            int startIdx = (Integer) window.get("start_index");
+            int endIdx = (Integer) window.get("end_index");
+
+            boolean overlaps = selected.stream().anyMatch(s -> {
+                int sStart = (Integer) s.get("start_index");
+                int sEnd = (Integer) s.get("end_index");
+                return startIdx < sEnd && endIdx > sStart;
+            });
+
+            if (!overlaps) selected.add(window);
+        }
+
+        selected.sort((a, b) -> Integer.compare((Integer) a.get("start_index"), (Integer) b.get("start_index")));
+        return selected;
     }
 
     private boolean isStrokeBasedActivity(JsonNode activityNode, JsonNode streamsNode) {

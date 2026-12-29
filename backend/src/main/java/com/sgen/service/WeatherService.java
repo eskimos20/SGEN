@@ -28,6 +28,13 @@ public class WeatherService {
     // Cache weather data for 1 hour (SMHI updates approximately hourly)
     private static final long WEATHER_CACHE_HOURS = 1;
 
+    // Fallback location for users who never picked one — Luleå, Sweden.
+    private static final double FALLBACK_LATITUDE = 65.58415;
+    private static final double FALLBACK_LONGITUDE = 22.15465;
+    private static final String FALLBACK_CITY = "Luleå";
+    private static final String FALLBACK_COUNTRY = "Sweden";
+    private static final String FALLBACK_TIMEZONE = "Europe/Stockholm";
+
     private final WeatherLocationRepository weatherLocationRepository;
     private final WeatherForecastRepository weatherForecastRepository;
     private final UserRepository userRepository;
@@ -63,153 +70,143 @@ public class WeatherService {
 
     @Transactional
     public List<WeatherForecastResponse> getWeatherForecastForUser(Long userId, String username) {
-        // Get user's default weather location(s) - handle duplicates
-        List<WeatherLocation> locations = weatherLocationRepository.findAllByUserIdAndIsDefaultTrue(userId);
-
-        WeatherLocation location;
-        if (locations.isEmpty()) {
-            log.info("No default weather location found for user {}, using Luleå, Sweden as default", userId);
-            // Create default location for Luleå, Sweden
-            location = WeatherLocation.builder()
-                .user(User.builder().id(userId).build())
-                .latitude(65.58415)
-                .longitude(22.15465)
-                .cityName("Luleå")
-                .countryName("Sweden")
-                .timezone("Europe/Stockholm")
-                .isDefault(true)
-                .build();
-
-            // Save the default location
-            location = weatherLocationRepository.save(location);
-        } else {
-            // Use the first default location found
-            location = locations.get(0);
-
-            // Clean up duplicate default locations
-            if (locations.size() > 1) {
-                log.warn("Cleaning up {} duplicate default locations for user {}", locations.size() - 1, userId);
-                for (int i = 1; i < locations.size(); i++) {
-                    WeatherLocation duplicate = locations.get(i);
-                    duplicate.setIsDefault(false);
-                    weatherLocationRepository.save(duplicate);
-                    log.info("Marked duplicate location ID {} as non-default", duplicate.getId());
-                }
-            }
-        }
-
+        WeatherLocation location = resolveDefaultLocation(userId);
         boolean openMeteo = isOpenMeteoEnabled(userId);
         log.debug("Fetching weather forecast for user {} using {}", userLookupService.usernameOf(userId), openMeteo ? "OpenMeteo" : "SMHI");
 
-        // Check if we have fresh cached data (less than 1 hour old) based on when it was fetched
         LocalDateTime futureCutoff = LocalDateTime.now().minusDays(1); // include today's forecasts
         List<WeatherForecast> cachedForecasts = weatherForecastRepository
                 .findByUserIdAndForecastDateAfterOrderByForecastDateAsc(userId, futureCutoff);
 
-        if (!cachedForecasts.isEmpty()) {
-            // Check freshness by createdAt (when data was actually fetched from API)
-            LocalDateTime oldestCreatedAt = cachedForecasts.stream()
-                    .map(WeatherForecast::getCreatedAt)
-                    .filter(t -> t != null)
-                    .min(LocalDateTime::compareTo)
-                    .orElse(null);
+        List<WeatherForecastResponse> fresh = freshCacheOrNull(userId, cachedForecasts, openMeteo);
+        if (fresh != null) return fresh;
 
-            if (oldestCreatedAt != null) {
-                long hoursSinceFetch = ChronoUnit.HOURS.between(oldestCreatedAt, LocalDateTime.now());
-                boolean hasCurrentWind = cachedForecasts.stream()
-                        .anyMatch(forecast -> forecast.getCurrentWindSpeed() != null);
-                boolean hasSunriseAndSunset = cachedForecasts.stream()
-                        .anyMatch(forecast -> forecast.getSunrise() != null && forecast.getSunset() != null);
-                boolean cacheMatchesProvider = !openMeteo || hasSunriseAndSunset;
-                if (hoursSinceFetch < WEATHER_CACHE_HOURS && hasCurrentWind && cacheMatchesProvider) {
-                    log.debug("Returning cached weather data for user {} (fetched {} hours ago, {} days)",
-                            userId, hoursSinceFetch, cachedForecasts.size());
-                    return cachedForecasts.stream()
-                            .map(this::convertToResponse)
-                            .collect(Collectors.toList());
-                }
-                if (openMeteo && !hasSunriseAndSunset) {
-                    log.debug("Refreshing Open-Meteo cache for user {} because sunrise/sunset data is missing", userId);
-                }
+        return fetchAndCache(userId, location, openMeteo, cachedForecasts);
+    }
+
+    /** The user's default location — created from the fallback when none
+     *  exists, duplicates cleaned up as a side effect. */
+    private WeatherLocation resolveDefaultLocation(Long userId) {
+        List<WeatherLocation> locations = weatherLocationRepository.findAllByUserIdAndIsDefaultTrue(userId);
+        if (locations.isEmpty()) {
+            log.info("No default weather location found for user {}, using Luleå, Sweden as default", userId);
+            return weatherLocationRepository.save(fallbackLocation(userId));
+        }
+        if (locations.size() > 1) {
+            log.warn("Cleaning up {} duplicate default locations for user {}", locations.size() - 1, userId);
+            for (int i = 1; i < locations.size(); i++) {
+                WeatherLocation duplicate = locations.get(i);
+                duplicate.setIsDefault(false);
+                weatherLocationRepository.save(duplicate);
+                log.info("Marked duplicate location ID {} as non-default", duplicate.getId());
             }
         }
+        return locations.get(0);
+    }
 
-        // Cache is stale or empty - fetch fresh data from selected provider
+    private WeatherLocation fallbackLocation(Long userId) {
+        return WeatherLocation.builder()
+            .user(User.builder().id(userId).build())
+            .latitude(FALLBACK_LATITUDE)
+            .longitude(FALLBACK_LONGITUDE)
+            .cityName(FALLBACK_CITY)
+            .countryName(FALLBACK_COUNTRY)
+            .timezone(FALLBACK_TIMEZONE)
+            .isDefault(true)
+            .build();
+    }
+
+    /** Cached forecasts when they are fresh enough (< 1h since the API
+     *  fetch), carry current wind, and match the active provider. Null
+     *  means the cache must be refreshed. */
+    private List<WeatherForecastResponse> freshCacheOrNull(Long userId, List<WeatherForecast> cachedForecasts,
+                                                           boolean openMeteo) {
+        if (cachedForecasts.isEmpty()) return null;
+        LocalDateTime oldestCreatedAt = cachedForecasts.stream()
+                .map(WeatherForecast::getCreatedAt)
+                .filter(t -> t != null)
+                .min(LocalDateTime::compareTo)
+                .orElse(null);
+        if (oldestCreatedAt == null) return null;
+
+        long hoursSinceFetch = ChronoUnit.HOURS.between(oldestCreatedAt, LocalDateTime.now());
+        boolean hasCurrentWind = cachedForecasts.stream()
+                .anyMatch(forecast -> forecast.getCurrentWindSpeed() != null);
+        boolean hasSunriseAndSunset = cachedForecasts.stream()
+                .anyMatch(forecast -> forecast.getSunrise() != null && forecast.getSunset() != null);
+        boolean cacheMatchesProvider = !openMeteo || hasSunriseAndSunset;
+        if (hoursSinceFetch < WEATHER_CACHE_HOURS && hasCurrentWind && cacheMatchesProvider) {
+            log.debug("Returning cached weather data for user {} (fetched {} hours ago, {} days)",
+                    userId, hoursSinceFetch, cachedForecasts.size());
+            return cachedForecasts.stream()
+                    .map(this::convertToResponse)
+                    .collect(Collectors.toList());
+        }
+        if (openMeteo && !hasSunriseAndSunset) {
+            log.debug("Refreshing Open-Meteo cache for user {} because sunrise/sunset data is missing", userId);
+        }
+        return null;
+    }
+
+    /** Provider fetch + cache rewrite. Stale cache is the fallback when
+     *  the provider fails. */
+    private List<WeatherForecastResponse> fetchAndCache(Long userId, WeatherLocation location,
+                                                        boolean openMeteo, List<WeatherForecast> cachedForecasts) {
         try {
             List<WeatherForecastResponse> newForecasts = openMeteo
                 ? openMeteoForecastService.getWeatherForecast(
-                    location.getLatitude(),
-                    location.getLongitude(),
-                    location.getCityName(),
-                    location.getCountryName()
-                  )
+                    location.getLatitude(), location.getLongitude(),
+                    location.getCityName(), location.getCountryName())
                 : smhiForecastService.getWeatherForecast(
-                    location.getLatitude(),
-                    location.getLongitude(),
-                    location.getCityName(),
-                    location.getCountryName()
-                  );
+                    location.getLatitude(), location.getLongitude(),
+                    location.getCityName(), location.getCountryName());
 
-            // Only delete and save if we got new data successfully
             if (!newForecasts.isEmpty()) {
-                try {
-                    // Clear old forecasts and save new ones
-                    weatherForecastRepository.deleteByUserId(userId);
-                    weatherForecastRepository.flush();
-
-                    // Save to database
-                    List<WeatherForecast> forecastEntities = newForecasts.stream()
-                        .map(response -> convertToEntity(response, userId))
-                        .collect(Collectors.toList());
-
-                    weatherForecastRepository.saveAll(forecastEntities);
-
-                    log.info("{} successfully fetched weather data for '{}'",
-                            openMeteo ? "OpenMeteo" : "SMHI", location.getCityName());
-                } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
-                    // Race condition - another request already updated the data
-                    // Just return the new forecasts without saving (data is still fresh from API)
-                    log.warn("Concurrent weather update detected for user {}, returning fresh API data", userId);
-                }
+                replaceCache(userId, newForecasts, openMeteo, location);
             }
-
             return newForecasts;
 
         } catch (Exception e) {
             log.error("Failed to fetch weather data for user {}: {}", userId, e.getMessage(), e);
-            // If API fails but we have stale cached data, return it as fallback
             if (!cachedForecasts.isEmpty()) {
                 log.warn("Returning stale cached weather data for user {} due to API failure", userId);
                 return cachedForecasts.stream()
                         .map(this::convertToResponse)
                         .collect(Collectors.toList());
             }
-            // Return empty list if API fails and no cached data
             return List.of();
         }
     }
+
+    private void replaceCache(Long userId, List<WeatherForecastResponse> newForecasts,
+                              boolean openMeteo, WeatherLocation location) {
+        try {
+            weatherForecastRepository.deleteByUserId(userId);
+            weatherForecastRepository.flush();
+
+            List<WeatherForecast> forecastEntities = newForecasts.stream()
+                .map(response -> convertToEntity(response, userId))
+                .collect(Collectors.toList());
+            weatherForecastRepository.saveAll(forecastEntities);
+
+            log.info("{} successfully fetched weather data for '{}'",
+                    openMeteo ? "OpenMeteo" : "SMHI", location.getCityName());
+        } catch (org.springframework.orm.ObjectOptimisticLockingFailureException e) {
+            // Race condition - another request already updated the data.
+            // The fresh API data is still returned to the caller.
+            log.warn("Concurrent weather update detected for user {}, returning fresh API data", userId);
+        }
+    }
+
 
     @Transactional
     public Optional<WeatherLocation> getUserDefaultLocation(Long userId) {
         List<WeatherLocation> locations = weatherLocationRepository.findAllByUserIdAndIsDefaultTrue(userId);
 
         if (locations.isEmpty()) {
-            // Create and return default Luleå location
-            WeatherLocation defaultLocation = WeatherLocation.builder()
-                .user(User.builder().id(userId).build())
-                .latitude(65.58415)
-                .longitude(22.15465)
-                .cityName("Luleå")
-                .countryName("Sweden")
-                .timezone("Europe/Stockholm")
-                .isDefault(true)
-                .build();
-
-            return Optional.of(weatherLocationRepository.save(defaultLocation));
-        } else {
-            // Return the first default location found
-            return Optional.of(locations.get(0));
+            return Optional.of(weatherLocationRepository.save(fallbackLocation(userId)));
         }
+        return Optional.of(locations.get(0));
     }
 
     @Transactional

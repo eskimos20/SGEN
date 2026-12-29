@@ -225,171 +225,38 @@ public class OpenAIService {
                                List<java.util.Map<String, String>> conversationHistory,
                                boolean useAlternativeTokenParam, boolean suppressErrorLog, long startTime) {
         try {
-            // Apply rate limiting before making API call
             rateLimiter.acquire(username);
 
-            ObjectNode requestBody = objectMapper.createObjectNode();
-            requestBody.put("model", model);
+            int estimatedInputTokens = estimateInputTokens(prompt, data, conversationHistory);
+            warnIfNearContextLimit(model, estimatedInputTokens);
 
-            // Determine model characteristics used for token budgeting and message layout.
-            boolean isReasoningModel = model.startsWith("o1") || model.startsWith("o3") ||
-                    (model.startsWith("gpt-5") && !model.contains("chat"));
-            boolean isOlderModel = model.startsWith("gpt-3.5") ||
-                                   (model.startsWith("gpt-4") && !model.startsWith("gpt-4o") && !model.startsWith("gpt-4-turbo"));
-
-            // Token estimation for logging/monitoring (not blocking)
-            int estimatedInputTokens = estimateTokens(SYSTEM_PROMPT) + estimateTokens(prompt) + estimateTokens(data);
-            if (conversationHistory != null) {
-                for (java.util.Map<String, String> msg : conversationHistory) {
-                    estimatedInputTokens += estimateTokens(msg.get("content"));
-                }
-            }
-
-            int contextLimit = isOlderModel ? GPT4_CONTEXT_LIMIT :
-                              (model.startsWith("gpt-4o") ? GPT4O_CONTEXT_LIMIT : GPT5_CONTEXT_LIMIT);
-
-            // Log warning if approaching limit, but don't block the request
-            if (estimatedInputTokens > contextLimit * 0.9) {
-                log.warn("Large data period detected: {} tokens (limit: {}). AI may truncate or fail.", 
-                        estimatedInputTokens, contextLimit);
-            } else {
-                log.debug("Estimated input tokens: {} / {}", estimatedInputTokens, contextLimit);
-            }
-
-            // Use max_tokens only for older models
-            // Use max_completion_tokens for all newer models
-            boolean useMaxTokens = useAlternativeTokenParam ? !isOlderModel : isOlderModel;
-
-            // Reasoning models need more tokens for internal reasoning
-            int maxTokens = isReasoningModel ? 8192 : 4096;
-
-            if (useMaxTokens) {
-                requestBody.put("max_tokens", maxTokens);
-            } else {
-                requestBody.put("max_completion_tokens", maxTokens);
-            }
-
-            // Leave temperature unset. It defaults to 1, and some newer models only
-            // accept that default when the parameter is omitted entirely. Model IDs
-            // are not a reliable capability registry, so don't infer support by prefix.
-
-            ArrayNode messages = requestBody.putArray("messages");
-
-            // For reasoning models, add context as first user message instead of system message
-            if (isReasoningModel) {
-                ObjectNode contextMessage = messages.addObject();
-                contextMessage.put("role", "user");
-                contextMessage.put("content", "Context: " + SYSTEM_PROMPT + "\n\nRespond as a coach.");
-
-                ObjectNode ackMessage = messages.addObject();
-                ackMessage.put("role", "assistant");
-                ackMessage.put("content", "Understood. I'll analyze based strictly on the data provided.");
-            } else {
-                ObjectNode systemMessage = messages.addObject();
-                systemMessage.put("role", "system");
-                systemMessage.put("content", SYSTEM_PROMPT);
-            }
-
-            // Check if this is first message or follow-up
-            boolean isFirstUserMessage = (conversationHistory == null || conversationHistory.isEmpty());
-
-            // For follow-ups: re-inject training data as reference before conversation history
-            if (!isFirstUserMessage) {
-                ObjectNode dataContext = messages.addObject();
-                dataContext.put("role", "user");
-                dataContext.put("content", "[Training data reference]\n" + data);
-
-                ObjectNode dataAck = messages.addObject();
-                dataAck.put("role", "assistant");
-                dataAck.put("content", "I have the training data for reference.");
-            }
-
-            // Add conversation history
-            if (conversationHistory != null && !conversationHistory.isEmpty()) {
-                for (java.util.Map<String, String> msg : conversationHistory) {
-                    String role = msg.get("role");
-                    String content = msg.get("content");
-                    if (role != null && content != null) {
-                        ObjectNode historyMessage = messages.addObject();
-                        historyMessage.put("role", role);
-                        historyMessage.put("content", content);
-                    }
-                }
-            }
-
-            // Build current user message with data on first call
-            ObjectNode userMessage = messages.addObject();
-            userMessage.put("role", "user");
-            if (isFirstUserMessage) {
-                userMessage.put("content", prompt + "\n\nTraining Data (analyze this ONLY):\n" + data);
-            } else {
-                userMessage.put("content", prompt);
-            }
-
+            ObjectNode requestBody = buildRequestBody(model, prompt, data, conversationHistory,
+                    useAlternativeTokenParam);
             String requestJson = objectMapper.writeValueAsString(requestBody);
             log.debug("Request size: {} bytes, estimated tokens: {}", requestJson.length(), estimatedInputTokens);
 
             log.info("Sending request to OpenAI API...");
-            HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(openaiBaseUrl + "/chat/completions"))
-                    .header("Content-Type", "application/json")
-                    .header("Authorization", "Bearer " + apiKey.trim())
-                    .timeout(Duration.ofMinutes(5))
-                    .POST(HttpRequest.BodyPublishers.ofString(requestJson))
-                    .build();
-
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendRequest(apiKey, requestJson);
 
             if (response.statusCode() != 200) {
                 if (!suppressErrorLog) {
                     log.error("OpenAI API returned status {}: {}", response.statusCode(), response.body());
                 }
-                // Extract user-friendly error message from OpenAI response
-                String errorMessage = extractOpenAIErrorMessage(response.body(), response.statusCode());
-                throw new RuntimeException(errorMessage);
+                throw new RuntimeException(extractOpenAIErrorMessage(response.body(), response.statusCode()));
             }
 
             JsonNode responseJson = objectMapper.readTree(response.body());
-            
-            // Log token usage
-            JsonNode usage = responseJson.get("usage");
-            if (usage != null) {
-                int promptTokens = usage.has("prompt_tokens") ? usage.get("prompt_tokens").asInt() : 0;
-                int completionTokens = usage.has("completion_tokens") ? usage.get("completion_tokens").asInt() : 0;
-                if (username != null && aiUsageService != null) {
-                    aiUsageService.logUsage(username, model, promptTokens, completionTokens, "analyze");
-                }
-            }
-            
-            JsonNode choices = responseJson.get("choices");
-            if (choices != null && choices.isArray() && choices.size() > 0) {
-                JsonNode firstChoice = choices.get(0);
-                JsonNode message = firstChoice.get("message");
-                if (message != null) {
-                    JsonNode content = message.get("content");
-                    if (content != null && !content.isNull()) {
-                        String text = content.asText();
-                        if (text != null && !text.isEmpty()) {
-                            long duration = System.currentTimeMillis() - startTime;
-                            log.info("Successfully received AI analysis from OpenAI in {}ms", duration);
-                            return text;
-                        }
-                    }
-                    
-                    // Check for refusal (newer models may use this)
-                    JsonNode refusal = message.get("refusal");
-                    if (refusal != null && !refusal.isNull()) {
-                        String refusalText = refusal.asText();
-                        if (refusalText != null && !refusalText.isEmpty()) {
-                            throw new RuntimeException("AI refused to answer: " + refusalText);
-                        }
-                    }
-                }
+            logTokenUsage(username, model, responseJson);
+            String text = extractResponseContent(responseJson);
+            if (text != null) {
+                long duration = System.currentTimeMillis() - startTime;
+                log.info("Successfully received AI analysis from OpenAI in {}ms", duration);
+                return text;
             }
 
             log.error("OpenAI API unexpected response format: {}", response.body());
             throw new RuntimeException("OpenAI did not return a response. Please try again.");
-            
+
         } catch (java.net.http.HttpTimeoutException e) {
             long duration = System.currentTimeMillis() - startTime;
             log.error("OpenAI API timeout after {} ms (timeout limit: 5 minutes)", duration);
@@ -408,6 +275,147 @@ public class OpenAIService {
             log.error("AI analysis failed after {}ms: {}", duration, e.getMessage(), e);
             throw new RuntimeException("AI analysis failed: " + e.getMessage(), e);
         }
+    }
+
+    /** Reasoning models (o1/o3/gpt-5) need a different message layout and
+     *  a larger token budget for internal reasoning. */
+    private static boolean isReasoningModel(String model) {
+        return model.startsWith("o1") || model.startsWith("o3")
+                || (model.startsWith("gpt-5") && !model.contains("chat"));
+    }
+
+    /** Older models use max_tokens and a smaller context window. */
+    private static boolean isOlderModel(String model) {
+        return model.startsWith("gpt-3.5")
+                || (model.startsWith("gpt-4") && !model.startsWith("gpt-4o") && !model.startsWith("gpt-4-turbo"));
+    }
+
+    /** Rough input-token estimate for logging — never blocks the request. */
+    private int estimateInputTokens(String prompt, String data,
+                                    List<java.util.Map<String, String>> conversationHistory) {
+        int estimated = estimateTokens(SYSTEM_PROMPT) + estimateTokens(prompt) + estimateTokens(data);
+        if (conversationHistory != null) {
+            for (java.util.Map<String, String> msg : conversationHistory) {
+                estimated += estimateTokens(msg.get("content"));
+            }
+        }
+        return estimated;
+    }
+
+    private void warnIfNearContextLimit(String model, int estimatedInputTokens) {
+        int contextLimit = isOlderModel(model) ? GPT4_CONTEXT_LIMIT
+                : (model.startsWith("gpt-4o") ? GPT4O_CONTEXT_LIMIT : GPT5_CONTEXT_LIMIT);
+        if (estimatedInputTokens > contextLimit * 0.9) {
+            log.warn("Large data period detected: {} tokens (limit: {}). AI may truncate or fail.",
+                    estimatedInputTokens, contextLimit);
+        } else {
+            log.debug("Estimated input tokens: {} / {}", estimatedInputTokens, contextLimit);
+        }
+    }
+
+    private ObjectNode buildRequestBody(String model, String prompt, String data,
+                                        List<java.util.Map<String, String>> conversationHistory,
+                                        boolean useAlternativeTokenParam) {
+        ObjectNode requestBody = objectMapper.createObjectNode();
+        requestBody.put("model", model);
+
+        // Older models take max_tokens, newer ones max_completion_tokens.
+        boolean useMaxTokens = useAlternativeTokenParam ? !isOlderModel(model) : isOlderModel(model);
+        int maxTokens = isReasoningModel(model) ? 8192 : 4096;
+        if (useMaxTokens) {
+            requestBody.put("max_tokens", maxTokens);
+        } else {
+            requestBody.put("max_completion_tokens", maxTokens);
+        }
+
+        // Temperature stays unset: it defaults to 1, and some newer models only
+        // accept that default when the parameter is omitted entirely.
+        addMessages(requestBody.putArray("messages"), model, prompt, data, conversationHistory);
+        return requestBody;
+    }
+
+    private void addMessages(ArrayNode messages, String model, String prompt, String data,
+                             List<java.util.Map<String, String>> conversationHistory) {
+        // Reasoning models reject system messages — context goes in as a user/assistant pair.
+        if (isReasoningModel(model)) {
+            addMessage(messages, "user", "Context: " + SYSTEM_PROMPT + "\n\nRespond as a coach.");
+            addMessage(messages, "assistant", "Understood. I'll analyze based strictly on the data provided.");
+        } else {
+            addMessage(messages, "system", SYSTEM_PROMPT);
+        }
+
+        boolean isFirstUserMessage = conversationHistory == null || conversationHistory.isEmpty();
+
+        // Follow-ups re-inject the training data as reference before the history.
+        if (!isFirstUserMessage) {
+            addMessage(messages, "user", "[Training data reference]\n" + data);
+            addMessage(messages, "assistant", "I have the training data for reference.");
+        }
+
+        if (conversationHistory != null) {
+            for (java.util.Map<String, String> msg : conversationHistory) {
+                if (msg.get("role") != null && msg.get("content") != null) {
+                    addMessage(messages, msg.get("role"), msg.get("content"));
+                }
+            }
+        }
+
+        addMessage(messages, "user", isFirstUserMessage
+                ? prompt + "\n\nTraining Data (analyze this ONLY):\n" + data
+                : prompt);
+    }
+
+    private void addMessage(ArrayNode messages, String role, String content) {
+        ObjectNode message = messages.addObject();
+        message.put("role", role);
+        message.put("content", content);
+    }
+
+    private HttpResponse<String> sendRequest(String apiKey, String requestJson)
+            throws java.io.IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(openaiBaseUrl + "/chat/completions"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer " + apiKey.trim())
+                .timeout(Duration.ofMinutes(5))
+                .POST(HttpRequest.BodyPublishers.ofString(requestJson))
+                .build();
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void logTokenUsage(String username, String model, JsonNode responseJson) {
+        JsonNode usage = responseJson.get("usage");
+        if (usage == null) return;
+        int promptTokens = usage.has("prompt_tokens") ? usage.get("prompt_tokens").asInt() : 0;
+        int completionTokens = usage.has("completion_tokens") ? usage.get("completion_tokens").asInt() : 0;
+        if (username != null && aiUsageService != null) {
+            aiUsageService.logUsage(username, model, promptTokens, completionTokens, "analyze");
+        }
+    }
+
+    /** The assistant's reply text, or null when the response shape is
+     *  unexpected. A model refusal throws instead of returning. */
+    private String extractResponseContent(JsonNode responseJson) {
+        JsonNode choices = responseJson.get("choices");
+        if (choices == null || !choices.isArray() || choices.size() == 0) return null;
+        JsonNode message = choices.get(0).get("message");
+        if (message == null) return null;
+
+        JsonNode content = message.get("content");
+        if (content != null && !content.isNull()) {
+            String text = content.asText();
+            if (text != null && !text.isEmpty()) return text;
+        }
+
+        // Newer models may answer with a refusal instead of content.
+        JsonNode refusal = message.get("refusal");
+        if (refusal != null && !refusal.isNull()) {
+            String refusalText = refusal.asText();
+            if (refusalText != null && !refusalText.isEmpty()) {
+                throw new RuntimeException("AI refused to answer: " + refusalText);
+            }
+        }
+        return null;
     }
 
     private String extractOpenAIErrorMessage(String responseBody, int statusCode) {

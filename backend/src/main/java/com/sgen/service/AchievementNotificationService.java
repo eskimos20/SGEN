@@ -23,6 +23,9 @@ public class AchievementNotificationService {
     private final IntervalsAthleteService athleteService;
     private final UserService userService;
     
+    /** Achievements older than this are neither detected nor listed. */
+    private static final int ACHIEVEMENT_WINDOW_DAYS = 90;
+
     /**
      * Fetch pending FTP/LTHR achievements for user
      * Scans last 90 days of activities for FTP_UP and LTHR_UP achievements
@@ -30,119 +33,109 @@ public class AchievementNotificationService {
     @Transactional
     public Map<String, Object> getPendingAchievements(String username) {
         User user = userService.getUserEntityByUsername(username);
-        
+
         try {
-            // Fetch last 90 days of activities from Intervals.icu
-            LocalDate oldestDate = LocalDate.now().minusDays(90);
-            LocalDate newestDate = LocalDate.now();
-            String oldest = oldestDate.toString();
-            String newest = newestDate.toString();
-            
+            String oldest = LocalDate.now().minusDays(ACHIEVEMENT_WINDOW_DAYS).toString();
+            String newest = LocalDate.now().toString();
             JsonNode activities = eventService.fetchCalendarActivities(username, oldest, newest);
-            
             if (activities == null || !activities.isArray()) {
                 return Map.of("pending", Collections.emptyList());
             }
-            
-            // Fetch current sport settings once to compare against the user's ACTUAL current FTP/LTHR
+
+            // Compared against the user's ACTUAL current FTP/LTHR, not the
+            // value at the time of the activity.
             JsonNode sportSettings = athleteService.getSportSettings(username);
-            
-            // Process activities and extract FTP_UP / LTHR_UP achievements
+
             List<Map<String, Object>> pendingAchievements = new ArrayList<>();
-            
             for (JsonNode activity : activities) {
-                JsonNode achievements = activity.get("icu_achievements");
-                if (achievements == null || !achievements.isArray()) {
-                    continue;
-                }
-                
-                String activityId = activity.get("id").asText();
-                String activityName = activity.get("name").asText();
-                String sportType = activity.get("type").asText();
-                String dateStr = activity.get("start_date_local").asText();
-                LocalDate activityDate = LocalDate.parse(dateStr.substring(0, 10));
-                boolean indoor = isIndoorActivity(activity);
-                
-                for (JsonNode achievement : achievements) {
-                    String type = achievement.get("type").asText();
-                    
-                    // Only process FTP_UP and LTHR_UP
-                    if (!type.equals("FTP_UP") && !type.equals("LTHR_UP")) {
-                        continue;
-                    }
-                    
-                    // Check if already exists in DB
-                    Optional<UserAchievement> existingOpt = achievementRepository
-                            .findByUserAndActivityIdAndAchievementType(user, activityId, type);
-                    
-                    Map<String, Object> map;
-                    if (existingOpt.isPresent()) {
-                        UserAchievement existing = existingOpt.get();
-                        // If already accepted or dismissed, skip it
-                        if (existing.getStatus() != UserAchievement.AchievementStatus.PENDING) {
-                            continue;
-                        }
-                        // Backfill indoor flag for records created before it existed
-                        if (existing.getIndoor() == null) {
-                            existing.setIndoor(indoor);
-                            achievementRepository.save(existing);
-                        }
-                        // If still pending, prepare it for the list
-                        map = achievementToMap(existing);
-                    } else {
-                        // Create new pending achievement
-                        UserAchievement userAchievement = createAchievementFromJson(
-                                user, activity, achievement, activityId, activityName, 
-                                sportType, activityDate, type, indoor
-                        );
-                        
-                        achievementRepository.save(userAchievement);
-                        
-                        map = achievementToMap(userAchievement);
-                    }
-                    
-                    // Use current FTP/LTHR as baseline; skip if not an improvement over current
-                    if (applyCurrentBaseline(map, sportSettings)) {
-                        pendingAchievements.add(map);
-                    }
-                }
+                collectFromActivity(user, activity, sportSettings, pendingAchievements);
             }
-            
-            // Also get existing pending achievements from DB (only from last 90 days)
-            List<UserAchievement> existingPending = achievementRepository
-                    .findByUserAndStatusOrderByAchievementDateDesc(
-                            user, UserAchievement.AchievementStatus.PENDING
-                    );
-            
-            LocalDate ninetyDaysAgo = LocalDate.now().minusDays(90);
-            for (UserAchievement existing : existingPending) {
-                // Only include achievements from last 90 days
-                if (existing.getAchievementDate().isBefore(ninetyDaysAgo)) {
-                    continue;
-                }
-                
-                // Avoid duplicates
-                boolean alreadyAdded = pendingAchievements.stream()
-                        .anyMatch(a -> a.get("id").equals(existing.getId()));
-                if (!alreadyAdded) {
-                    Map<String, Object> map = achievementToMap(existing);
-                    if (applyCurrentBaseline(map, sportSettings)) {
-                        pendingAchievements.add(map);
-                    }
-                }
-            }
-            
-            // Sort by date descending
-            pendingAchievements.sort((a, b) -> 
-                    ((LocalDate) b.get("achievementDate")).compareTo((LocalDate) a.get("achievementDate"))
-            );
-            
-            // Return all pending achievements
+            mergeExistingPending(user, sportSettings, pendingAchievements);
+
+            pendingAchievements.sort((a, b) ->
+                    ((LocalDate) b.get("achievementDate")).compareTo((LocalDate) a.get("achievementDate")));
             return Map.of("pending", pendingAchievements);
-            
+
         } catch (Exception e) {
             log.error("Failed to fetch pending achievements for {}: {}", username, e.getMessage(), e);
             return Map.of("pending", Collections.emptyList(), "error", e.getMessage());
+        }
+    }
+
+    /** Upsert every FTP_UP/LTHR_UP achievement of one activity into the
+     *  pending list. */
+    private void collectFromActivity(User user, JsonNode activity, JsonNode sportSettings,
+                                     List<Map<String, Object>> pendingAchievements) {
+        JsonNode achievements = activity.get("icu_achievements");
+        if (achievements == null || !achievements.isArray()) return;
+
+        String activityId = activity.get("id").asText();
+        boolean indoor = isIndoorActivity(activity);
+
+        for (JsonNode achievement : achievements) {
+            String type = achievement.get("type").asText();
+            if (!type.equals("FTP_UP") && !type.equals("LTHR_UP")) continue;
+
+            Map<String, Object> map = upsertPendingAchievement(
+                    user, activity, achievement, activityId, type, indoor);
+            if (map == null) continue;
+
+            // Use current FTP/LTHR as baseline; skip if not an improvement over current
+            if (applyCurrentBaseline(map, sportSettings)) {
+                pendingAchievements.add(map);
+            }
+        }
+    }
+
+    /** The pending-achievement map for one achievement — null when it is
+     *  already accepted or dismissed. Existing rows are reused; missing
+     *  rows are created. */
+    private Map<String, Object> upsertPendingAchievement(User user, JsonNode activity, JsonNode achievement,
+                                                         String activityId, String type, boolean indoor) {
+        Optional<UserAchievement> existingOpt = achievementRepository
+                .findByUserAndActivityIdAndAchievementType(user, activityId, type);
+
+        if (existingOpt.isPresent()) {
+            UserAchievement existing = existingOpt.get();
+            if (existing.getStatus() != UserAchievement.AchievementStatus.PENDING) return null;
+            // Backfill indoor flag for records created before it existed
+            if (existing.getIndoor() == null) {
+                existing.setIndoor(indoor);
+                achievementRepository.save(existing);
+            }
+            return achievementToMap(existing);
+        }
+
+        UserAchievement userAchievement = createAchievementFromJson(
+                user, activity, achievement, activityId,
+                activity.get("name").asText(),
+                activity.get("type").asText(),
+                LocalDate.parse(activity.get("start_date_local").asText().substring(0, 10)),
+                type, indoor);
+        achievementRepository.save(userAchievement);
+        return achievementToMap(userAchievement);
+    }
+
+    /** Pending rows already in DB that the activity scan did not surface
+     *  (e.g. their activities fell outside the fetched window). */
+    private void mergeExistingPending(User user, JsonNode sportSettings,
+                                      List<Map<String, Object>> pendingAchievements) {
+        List<UserAchievement> existingPending = achievementRepository
+                .findByUserAndStatusOrderByAchievementDateDesc(
+                        user, UserAchievement.AchievementStatus.PENDING);
+
+        LocalDate windowStart = LocalDate.now().minusDays(ACHIEVEMENT_WINDOW_DAYS);
+        for (UserAchievement existing : existingPending) {
+            if (existing.getAchievementDate().isBefore(windowStart)) continue;
+
+            boolean alreadyAdded = pendingAchievements.stream()
+                    .anyMatch(a -> a.get("id").equals(existing.getId()));
+            if (!alreadyAdded) {
+                Map<String, Object> map = achievementToMap(existing);
+                if (applyCurrentBaseline(map, sportSettings)) {
+                    pendingAchievements.add(map);
+                }
+            }
         }
     }
     
