@@ -105,7 +105,10 @@ fetch logic in two components.
 
 ## Testing expectations
 
-- The suite is thin today. **Reproduce, then fix:** when fixing a bug,
+- Backend tests run with `mvn test` (JUnit 5 + Mockito), frontend tests with
+  `node --test src/utils/*.test.js src/utils/nutrition/*.test.js`. Pure logic
+  (`utils/`, mirror behavior, selection/zone/nutrition math) is covered — keep it
+  that way when changing it. **Reproduce, then fix:** when fixing a bug,
   write a failing test that shows it first when the infrastructure can
   express it.
 - Mirror/backfill behavior is stateful and easy to regress — new logic

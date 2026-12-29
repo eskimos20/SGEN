@@ -1,5 +1,5 @@
-import { DEFAULT_HR_ZONES } from '../zoneUtils';
-import { workKjToKcal } from './energy';
+import { DEFAULT_HR_ZONES } from '../zoneUtils.js';
+import { workKjToKcal } from './energy.js';
 
 /**
  * Effort-based energy estimation — MET profiles, zone interpolation and
