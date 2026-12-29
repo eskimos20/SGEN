@@ -39,9 +39,8 @@ public class IntervalsWellnessService {
             List<Map<String, Object>> list = new ArrayList<>();
             if (node.isArray()) {
                 for (JsonNode entry : node) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> row = objectMapper.convertValue(entry, Map.class);
-                    list.add(row);
+                    list.add(objectMapper.convertValue(entry,
+                            new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}));
                 }
             }
             return list;

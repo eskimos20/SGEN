@@ -321,9 +321,8 @@ public class IntervalsStatsService {
             return new HashMap<>();
         }
         try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> prefs = objectMapper.readValue(user.getTrainingPreferences(), Map.class);
-            return prefs;
+            return objectMapper.readValue(user.getTrainingPreferences(),
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
         } catch (Exception e) {
             log.error("Failed to parse training preferences for user {}: {}", username, e.getMessage());
             return new HashMap<>();

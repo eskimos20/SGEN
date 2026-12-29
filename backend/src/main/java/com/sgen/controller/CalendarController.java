@@ -120,15 +120,13 @@ public class CalendarController {
             Authentication authentication,
             @RequestBody Map<String, Object> request) {
         try {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> events = (List<Map<String, Object>>) request.get("events");
+            List<Map<String, Object>> events = com.sgen.util.RequestPayloads.listOfMaps(request, "events");
             if (events == null || events.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "No events provided"));
             }
 
             int deletedCount = 0;
-            @SuppressWarnings("unchecked")
-            List<Object> deleteEventIds = (List<Object>) request.get("deleteEventIds");
+            List<Object> deleteEventIds = com.sgen.util.RequestPayloads.listAt(request, "deleteEventIds");
             if (deleteEventIds != null && !deleteEventIds.isEmpty()) {
                 for (Object eventIdObj : deleteEventIds) {
                     try {

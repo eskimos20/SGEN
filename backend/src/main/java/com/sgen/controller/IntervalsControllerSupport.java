@@ -22,15 +22,16 @@ public class IntervalsControllerSupport {
 
     private final ObjectMapper objectMapper;
 
-    /** Wrap a map-/object-valued action. */
-    public <T> ResponseEntity<T> respond(Supplier<T> action, String label) {
+    /** Wrap a map-/object-valued action. The error body is a plain
+     *  {"error": ...} object regardless of the success type, hence the
+     *  wildcard return. */
+    public ResponseEntity<?> respond(Supplier<?> action, String label) {
         try {
             return ResponseEntity.ok(action.get());
         } catch (Exception e) {
             log.error("{}: {}", label, e.getMessage());
-            @SuppressWarnings("unchecked")
-            T error = (T) Map.of("error", e.getMessage() != null ? e.getMessage() : "Request failed");
-            return ResponseEntity.badRequest().body(error);
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", e.getMessage() != null ? e.getMessage() : "Request failed"));
         }
     }
 

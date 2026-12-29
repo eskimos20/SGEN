@@ -79,9 +79,8 @@ public class IntervalsWellnessMirror {
                 continue;
             }
             try {
-                @SuppressWarnings("unchecked")
-                var m = objectMapper.readValue(row.getPayloadJson(), java.util.Map.class);
-                out.add(m);
+                out.add(objectMapper.readValue(row.getPayloadJson(),
+                        new com.fasterxml.jackson.core.type.TypeReference<java.util.Map<String, Object>>() {}));
             } catch (Exception e) {
                 log.debug("Mirror wellness parse failed: {}", e.getMessage());
             }

@@ -60,8 +60,8 @@ public class IntervalsActivityOpsService {
                     .uri("/api/v1/activity/{id}", activityId)
                     .bodyValue(updates)
                     .retrieve().bodyToMono(String.class).block();
-            @SuppressWarnings("unchecked")
-            Map<String, Object> result = objectMapper.readValue(responseJson, Map.class);
+            Map<String, Object> result = objectMapper.readValue(responseJson,
+                    new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
             if (garminClientFactory.isConnected(ctx.user.getId())) {
                 try {
                     intervalsMirrorService.saveActivity(ctx.user.getId(), objectMapper.readTree(responseJson));

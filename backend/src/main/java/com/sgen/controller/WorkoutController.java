@@ -29,8 +29,7 @@ public class WorkoutController {
             Authentication authentication,
             @RequestBody Map<String, Object> request) {
         try {
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> workoutRequests = (List<Map<String, Object>>) request.get("workouts");
+            List<Map<String, Object>> workoutRequests = com.sgen.util.RequestPayloads.listOfMaps(request, "workouts");
             if (workoutRequests == null || workoutRequests.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "No workout requests provided"));
             }

@@ -163,16 +163,14 @@ public class StatisticsController {
     }
 
     @PostMapping("/analyze")
-    public ResponseEntity<Map<String, String>> analyzeWithAI(
+    public ResponseEntity<?> analyzeWithAI(
             Authentication authentication,
             @RequestBody Map<String, Object> request) {
         return support.respond(() -> {
             try {
                 String prompt = (String) request.get("prompt");
-                @SuppressWarnings("unchecked")
-                Map<String, Object> requestData = (Map<String, Object>) request.get("data");
-                @SuppressWarnings("unchecked")
-                List<Map<String, String>> conversationHistory = (List<Map<String, String>>) request.get("conversationHistory");
+                Map<String, Object> requestData = com.sgen.util.RequestPayloads.mapAt(request, "data");
+                List<Map<String, String>> conversationHistory = com.sgen.util.RequestPayloads.listOfStringMaps(request, "conversationHistory");
                 String data = objectMapper.writeValueAsString(requestData);
                 String analysis = openAIService.analyzeWithAI(authentication.getName(), prompt, data, conversationHistory);
                 return Map.of("analysis", analysis);
