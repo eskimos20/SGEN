@@ -40,9 +40,11 @@ public class CustomWorkoutService {
     private static final List<String> ALL_CATEGORIES = Arrays.asList(
             "Endurance", "Tempo", "SweetSpot", "Threshold", "VO2Max", "Anaerobic", "Sprint");
 
-    // Cache structure: username -> category -> list of WorkoutTemplates
-    private final Map<String, Map<String, List<WorkoutTemplate>>> customWorkoutCache = new HashMap<>();
-    private final Map<String, Boolean> userCacheLoaded = new HashMap<>();
+    // Cache structure: username -> category -> list of WorkoutTemplates.
+    // Concurrent — request threads lazy-load and invalidate users while
+    // others read.
+    private final Map<String, Map<String, List<WorkoutTemplate>>> customWorkoutCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Set<String> userCacheLoaded = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     @PostConstruct
     public void init() {
@@ -139,7 +141,7 @@ public class CustomWorkoutService {
 
     private Map<String, List<WorkoutTemplate>> getOrLoadUserCache(String username) {
         // If already loaded, return from cache
-        if (userCacheLoaded.getOrDefault(username, false)) {
+        if (userCacheLoaded.contains(username)) {
             return customWorkoutCache.getOrDefault(username, new HashMap<>());
         }
         
@@ -148,7 +150,7 @@ public class CustomWorkoutService {
         Path basePath = Paths.get(CUSTOM_LIBRARY_BASE + username);
         
         if (!Files.exists(basePath)) {
-            userCacheLoaded.put(username, true);
+            userCacheLoaded.add(username);
             customWorkoutCache.put(username, userCache);
             return userCache;
         }
@@ -199,7 +201,7 @@ public class CustomWorkoutService {
             log.error("Failed to load custom workouts for user {}: {}", username, e.getMessage());
         }
         
-        userCacheLoaded.put(username, true);
+        userCacheLoaded.add(username);
         customWorkoutCache.put(username, userCache);
         log.debug("Loaded {} categories of custom workouts for user {}", userCache.size(), username);
         

@@ -145,12 +145,23 @@ public class IntervalsMirrorService {
     private void hydrateMissingStreams(Long userId,
             org.springframework.web.reactive.function.client.WebClient client,
             JsonNode activities, java.util.Set<String> copyIds) {
+        // One batch query for the whole candidate set — a per-activity
+        // lookup here turned every top-up into an N+1.
+        java.util.Map<String, JsonNode> candidates = new java.util.LinkedHashMap<>();
         for (var node : activities) {
             String aid = node.path("id").asText("");
-            if (aid.isBlank() || copyIds.contains(aid)) continue;
+            if (!aid.isBlank() && !copyIds.contains(aid)) candidates.put(aid, node);
+        }
+        if (candidates.isEmpty()) return;
+        java.util.Set<String> alreadyHydrated = new java.util.HashSet<>();
+        for (var s : streamsRepository.findByUserIdAndActivityIdIn(userId, candidates.keySet())) {
+            if (s.getStreamsJson() != null) alreadyHydrated.add(s.getActivityId());
+        }
+        for (var entry : candidates.entrySet()) {
+            String aid = entry.getKey();
+            if (alreadyHydrated.contains(aid)) continue;
+            var node = entry.getValue();
             try {
-                if (streamsRepository.findByUserIdAndActivityId(userId, aid)
-                        .map(s -> s.getStreamsJson() != null).orElse(false)) continue;
                 String streamsJson = intervalsApi.getString(client, "/api/v1/activity/{id}/streams", aid);
                 String intervalsJson = null;
                 try {
