@@ -22,6 +22,7 @@ public class IntervalsEventService {
     private final ObjectMapper objectMapper;
     private final com.sgen.service.garmin.GarminClientFactory garminClientFactory;
     private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsEventMirror eventMirror;
     private final com.sgen.repository.IntervalsActivityRepository intervalsActivityRepository;
     private final com.sgen.repository.IntervalsEventRepository intervalsEventRepository;
     private final com.sgen.repository.GarminWorkoutPushRepository garminWorkoutPushRepository;
@@ -119,7 +120,7 @@ public class IntervalsEventService {
                         ctx.user.getIntervalsAthleteId(), eventId);
                 JsonNode ev = objectMapper.readTree(json);
                 if (ev != null && ev.isObject()) {
-                    intervalsMirrorService.saveEvents(user.getId(),
+                    eventMirror.saveEvents(user.getId(),
                             objectMapper.createArrayNode().add(ev));
                 }
                 return ev;
@@ -163,7 +164,7 @@ public class IntervalsEventService {
                             .retrieve().bodyToMono(String.class).block();
                     JsonNode updated = objectMapper.readTree(json);
                     if (updated != null && updated.isObject()) {
-                        intervalsMirrorService.saveEvents(user.getId(),
+                        eventMirror.saveEvents(user.getId(),
                                 objectMapper.createArrayNode().add(updated));
                     }
                     return updated;
@@ -187,7 +188,7 @@ public class IntervalsEventService {
                         .retrieve().bodyToMono(String.class).block();
                 JsonNode updated = objectMapper.readTree(json);
                 if (updated != null && eventId > 0) {
-                    intervalsMirrorService.saveEvents(user.getId(),
+                    eventMirror.saveEvents(user.getId(),
                             updated.isArray() ? updated : objectMapper.createArrayNode().add(updated));
                 }
                 return merged;
@@ -277,7 +278,7 @@ public class IntervalsEventService {
                 ev.put("category", "WORKOUT");
             }
             normalizeEndDate(ev);
-            intervalsMirrorService.saveEvents(user.getId(),
+            eventMirror.saveEvents(user.getId(),
                     objectMapper.createArrayNode().add(ev));
             ApiContext ctx = intervalsCtxOrNull(username);
             if (ctx != null) pushEventToIntervals(ctx, ev);
@@ -330,7 +331,7 @@ public class IntervalsEventService {
             JsonNode first = result.isArray() && result.size() > 0 ? result.get(0) : result;
             if (first != null && first.hasNonNull("id")) {
                 ev.put("sgen_intervals_id", first.get("id").asLong());
-                intervalsMirrorService.saveEvents(ctx.user.getId(),
+                eventMirror.saveEvents(ctx.user.getId(),
                         objectMapper.createArrayNode().add(ev));
             }
         } catch (Exception e) {
@@ -409,7 +410,7 @@ public class IntervalsEventService {
             var node = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(row.getPayloadJson());
             node.setAll((com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.valueToTree(updates));
             normalizeEndDate(node);
-            intervalsMirrorService.saveEvents(userId, objectMapper.createArrayNode().add(node));
+            eventMirror.saveEvents(userId, objectMapper.createArrayNode().add(node));
             return node;
         } catch (Exception e) {
             log.debug("Local event merge for {} failed: {}", eventId, e.getMessage());

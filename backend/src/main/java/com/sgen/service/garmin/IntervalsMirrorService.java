@@ -5,22 +5,19 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sgen.entity.IntervalsActivity;
 import com.sgen.entity.IntervalsActivityStreams;
-import com.sgen.entity.IntervalsEvent;
-import com.sgen.entity.IntervalsWellness;
 import com.sgen.repository.IntervalsActivityRepository;
 import com.sgen.repository.IntervalsActivityStreamsRepository;
-import com.sgen.repository.IntervalsEventRepository;
-import com.sgen.repository.IntervalsWellnessRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
- * Writes verbatim Intervals.icu payloads into the local mirror tables
- * (intervals_activities / intervals_activity_streams / intervals_events).
- * Shared by the historical backfill and the on-demand fetch fallback for
- * Garmin-connected users whose mirror is still empty.
- * Upserts by (user_id, activity_id/event_id) — safe to re-run.
+ * Activity rows of the mirror plus the incremental top-up orchestration
+ * ({@link #topUpMirror}). Wellness, events, athlete profile and keyed
+ * documents live in their own mirror services — this class wires them
+ * into the top-up cycle and owns everything around
+ * intervals_activities / intervals_activity_streams.
+ * Upserts by (user_id, activity_id) — safe to re-run.
  */
 @Service
 @RequiredArgsConstructor
@@ -29,16 +26,15 @@ public class IntervalsMirrorService {
 
     private final IntervalsActivityRepository activityRepository;
     private final IntervalsActivityStreamsRepository streamsRepository;
-    private final IntervalsEventRepository eventRepository;
-    private final IntervalsWellnessRepository wellnessRepository;
     private final com.sgen.repository.GarminActivityRepository garminActivityRepository;
-    private final com.sgen.repository.IntervalsDocumentRepository documentRepository;
     private final com.sgen.repository.UserDailyLoadRepository dailyLoadRepository;
-    private final com.sgen.repository.IntervalsAthleteMirrorRepository athleteMirrorRepository;
     private final ObjectMapper objectMapper;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final FitnessModelService fitnessModelService;
     private final com.sgen.service.IntervalsApiClient intervalsApi;
+    private final MirrorPayloads payloads;
+    private final IntervalsWellnessMirror wellnessMirror;
+    private final IntervalsEventMirror eventMirror;
 
     /**
      * Minimum interval between mirror top-ups per user. Every read path
@@ -135,7 +131,7 @@ public class IntervalsMirrorService {
                     .queryParam("oldest", oldest)
                     .queryParam("newest", newest)
                     .build(athleteId));
-            saveWellness(userId, wellness);
+            wellnessMirror.saveWellness(userId, wellness);
         } catch (Exception e) {
             log.debug("Wellness top-up skipped: {}", e.getMessage());
         }
@@ -189,13 +185,13 @@ public class IntervalsMirrorService {
                     .queryParam("newest", newest)
                     .build(athleteId));
             if (events == null || !events.isArray()) return;
-            saveEvents(userId, events);
+            eventMirror.saveEvents(userId, events);
             var keepIds = new java.util.HashSet<String>();
             for (var ev : events) {
                 String id = ev.path("id").asText("");
                 if (!id.isBlank()) keepIds.add(id);
             }
-            pruneEvents(userId, oldest.atStartOfDay(), newest.plusDays(1).atStartOfDay(), keepIds);
+            eventMirror.pruneEvents(userId, oldest.atStartOfDay(), newest.plusDays(1).atStartOfDay(), keepIds);
         } catch (Exception e) {
             log.debug("Events top-up skipped: {}", e.getMessage());
         }
@@ -277,18 +273,6 @@ public class IntervalsMirrorService {
         }
     }
 
-    public boolean hasActivities(Long userId) {
-        return activityRepository.countByUserId(userId) > 0;
-    }
-
-    public boolean hasEvents(Long userId) {
-        return eventRepository.countByUserId(userId) > 0;
-    }
-
-    public boolean hasWellness(Long userId) {
-        return wellnessRepository.countByUserId(userId) > 0;
-    }
-
     /**
      * Providers whose data Intervals does not (or may stop) exposing through
      * its API — Strava is already restricted, Garmin is restricted by the new
@@ -325,7 +309,7 @@ public class IntervalsMirrorService {
             if (streams != null) {
                 String trimType = activityType != null ? activityType : activityTypeFor(userId, activityId);
                 GpsTrackTrimmer.trimStreamsArray(streams, trimType);
-                sanitizePayloadPii(streams);
+                payloads.sanitizePayloadPii(streams);
                 row.setStreamsJson(objectMapper.writeValueAsString(streams));
                 // Precompute per-activity curves at persist time so curve history
                 // merges tiny precomputed objects instead of re-parsing streams.
@@ -337,7 +321,7 @@ public class IntervalsMirrorService {
                 }
             }
             if (intervals != null) {
-                sanitizePayloadPii(intervals);
+                payloads.sanitizePayloadPii(intervals);
                 row.setIntervalsJson(objectMapper.writeValueAsString(intervals));
             }
             // New rows created for an intervals-only write still need valid
@@ -366,187 +350,11 @@ public class IntervalsMirrorService {
         }
     }
 
-    /** Persist every row of an Intervals wellness array (id = ISO date). */
-    public void saveWellness(Long userId, JsonNode wellness) {
-        if (wellness == null || !wellness.isArray() || wellness.isEmpty()) return;
-        var existing = existingWellness(userId, wellness);
-        for (JsonNode w : wellness) {
-            saveWellnessNode(userId, w, existing);
-        }
-    }
-
-    /** Persist wellness rows already converted to Maps (CalendarController path). */
-    public void saveWellnessRows(Long userId, java.util.List<java.util.Map<String, Object>> rows) {
-        if (rows == null || rows.isEmpty()) return;
-        JsonNode batch = objectMapper.valueToTree(rows);
-        var existing = existingWellness(userId, batch);
-        for (JsonNode w : batch) {
-            saveWellnessNode(userId, w, existing);
-        }
-    }
-
-    /** One query for all rows the batch may already have stored. */
-    private java.util.Map<java.time.LocalDate, IntervalsWellness> existingWellness(Long userId, JsonNode wellnessArray) {
-        var dates = new java.util.ArrayList<java.time.LocalDate>();
-        for (JsonNode w : wellnessArray) {
-            String id = w.path("id").asText("");
-            if (id.length() >= 10) dates.add(java.time.LocalDate.parse(id.substring(0, 10)));
-        }
-        var map = new java.util.HashMap<java.time.LocalDate, IntervalsWellness>();
-        if (!dates.isEmpty()) {
-            for (var r : wellnessRepository.findByUserIdAndWellnessDateIn(userId, dates)) {
-                map.put(r.getWellnessDate(), r);
-            }
-        }
-        return map;
-    }
-
-    private void saveWellnessNode(Long userId, JsonNode w,
-                                  java.util.Map<java.time.LocalDate, IntervalsWellness> existing) {
-        try {
-            String id = w.path("id").asText("");
-            if (id.length() < 10) return;
-            java.time.LocalDate date = java.time.LocalDate.parse(id.substring(0, 10));
-            sanitizePayloadPii(w);
-            var row = existing.getOrDefault(date,
-                    IntervalsWellness.builder().userId(userId).wellnessDate(date).build());
-            // Merge so a stripped response can't wipe stored fields.
-            row.setPayloadJson(objectMapper.writeValueAsString(
-                    mergeJson(row.getPayloadJson(), w)));
-            projectWellnessFields(row, w);
-            wellnessRepository.save(row);
-        } catch (Exception e) {
-            log.debug("Mirror persist wellness failed: {}", e.getMessage());
-        }
-    }
-
-    /** Verbatim wellness payloads for a range — same List<Map> shape the API path produces. */
-    public java.util.List<java.util.Map<String, Object>> findWellnessPayloads(
-            Long userId, java.time.LocalDate from, java.time.LocalDate to) {
-        var out = new java.util.ArrayList<java.util.Map<String, Object>>();
-        for (var row : wellnessRepository
-                .findByUserIdAndWellnessDateBetweenOrderByWellnessDateAsc(userId, from, to)) {
-            if (Boolean.TRUE.equals(row.getProjected())) {
-                out.add(projectedWellnessMap(row));
-                continue;
-            }
-            try {
-                @SuppressWarnings("unchecked")
-                var m = objectMapper.readValue(row.getPayloadJson(), java.util.Map.class);
-                out.add(m);
-            } catch (Exception e) {
-                log.debug("Mirror wellness parse failed: {}", e.getMessage());
-            }
-        }
-        return out;
-    }
-
-    /** Athlete profile row, or null. kind: "athlete" | "sport-settings". */
-    public String findAthleteJson(Long userId, String kind) {
-        return athleteMirrorRepository.findByUserId(userId)
-                .map(m -> "sport-settings".equals(kind) ? m.getSportSettingsJson() : m.getAthleteJson())
-                .filter(s -> s != null && !s.isBlank()).orElse(null);
-    }
-
-    /** True when the stored athlete row is fresher than the given age (hours). */
-    public boolean athleteMirrorFresh(Long userId, long maxAgeHours) {
-        return athleteMirrorRepository.findByUserId(userId)
-                .map(m -> m.getUpdatedAt() != null
-                        && m.getUpdatedAt().isAfter(java.time.LocalDateTime.now().minusHours(maxAgeHours)))
-                .orElse(false);
-    }
-
-    public synchronized void saveAthleteProfile(Long userId, String athleteJson, String sportSettingsJson) {
-        try {
-            var row = athleteMirrorRepository.findByUserId(userId)
-                    .orElseGet(() -> com.sgen.entity.IntervalsAthleteMirror.builder().userId(userId).build());
-            if (athleteJson != null) row.setAthleteJson(sanitizeJsonString(athleteJson));
-            if (sportSettingsJson != null) row.setSportSettingsJson(sanitizeJsonString(sportSettingsJson));
-            athleteMirrorRepository.save(row);
-        } catch (Exception e) {
-            log.debug("Mirror persist athlete failed: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * Shallow-merge an update object into the stored payload JSON — stored
-     * fields survive when the incoming payload omits them (stripped shells).
-     * Returns the merged object; creates a new object when nothing is stored.
-     */
-    private ObjectNode mergeJson(String storedPayload, JsonNode update) throws Exception {
-        if (!update.isObject()) {
-            return objectMapper.valueToTree(update);
-        }
-        ObjectNode merged = storedPayload != null
-                ? (ObjectNode) objectMapper.readTree(storedPayload)
-                : objectMapper.createObjectNode();
-        merged.setAll((ObjectNode) update);
-        return merged;
-    }
-
-    /** Persist a wellness-bulk update into the mirror payload (field-level merge). */
-    public void mergeWellnessUpdate(Long userId, java.util.Map<String, Object> update) {
-        try {
-            Object idObj = update.get("id");
-            if (idObj == null) return;
-            String id = String.valueOf(idObj);
-            if (id.length() < 10) return;
-            java.time.LocalDate date = java.time.LocalDate.parse(id.substring(0, 10));
-            var row = wellnessRepository.findByUserIdAndWellnessDate(userId, date)
-                    .orElseGet(() -> IntervalsWellness.builder().userId(userId).wellnessDate(date).build());
-            ObjectNode upd = objectMapper.valueToTree(update);
-            sanitizePayloadPii(upd);
-            row.setPayloadJson(objectMapper.writeValueAsString(
-                    mergeJson(row.getPayloadJson(), upd)));
-            wellnessRepository.save(row);
-        } catch (Exception e) {
-            log.debug("Mirror wellness update merge failed: {}", e.getMessage());
-        }
-    }
-
     /** Raw stored streams payload for an activity, or null. */
     public String findStreamsJson(Long userId, String activityId) {
         return streamsRepository.findByUserIdAndActivityId(userId, activityId)
                 .map(com.sgen.entity.IntervalsActivityStreams::getStreamsJson)
                 .filter(s -> s != null && !s.isBlank()).orElse(null);
-    }
-
-    /** Stored best-efforts response for an activity, or null. */
-    public String findBestEffortsJson(Long userId, String activityId) {
-        return streamsRepository.findByUserIdAndActivityId(userId, activityId)
-                .map(com.sgen.entity.IntervalsActivityStreams::getBestEffortsJson).orElse(null);
-    }
-
-    public void saveBestEfforts(Long userId, String activityId, String json) {
-        if (activityId == null || activityId.isBlank() || json == null) return;
-        try {
-            var row = streamsRepository.findByUserIdAndActivityId(userId, activityId)
-                    .orElseGet(() -> IntervalsActivityStreams.builder()
-                            .userId(userId).activityId(activityId).streamsJson("").build());
-            row.setBestEffortsJson(json);
-            streamsRepository.save(row);
-        } catch (Exception e) {
-            log.debug("Mirror persist best-efforts for {} failed: {}", activityId, e.getMessage());
-        }
-    }
-
-    /** Stored rendered PNG for an activity, or null. kind: "map" | "chart". */
-    public byte[] findImage(Long userId, String activityId, String kind) {
-        return streamsRepository.findByUserIdAndActivityId(userId, activityId)
-                .map(s -> "chart".equals(kind) ? s.getChartPng() : s.getMapPng()).orElse(null);
-    }
-
-    public void saveImage(Long userId, String activityId, String kind, byte[] png) {
-        if (activityId == null || activityId.isBlank() || png == null || png.length == 0) return;
-        try {
-            var row = streamsRepository.findByUserIdAndActivityId(userId, activityId)
-                    .orElseGet(() -> IntervalsActivityStreams.builder()
-                            .userId(userId).activityId(activityId).streamsJson("").build());
-            if ("chart".equals(kind)) row.setChartPng(png); else row.setMapPng(png);
-            streamsRepository.save(row);
-        } catch (Exception e) {
-            log.debug("Mirror persist {} image for {} failed: {}", kind, activityId, e.getMessage());
-        }
     }
 
     /**
@@ -562,13 +370,13 @@ public class IntervalsMirrorService {
             if (id.isBlank() || isRestrictedShell(a)) return;
             var row = activityRepository.findByUserIdAndActivityId(userId, id)
                     .orElseGet(() -> IntervalsActivity.builder().userId(userId).activityId(id).build());
-            ObjectNode merged = mergeJson(row.getPayloadJson(), a);
+            ObjectNode merged = payloads.mergeJson(row.getPayloadJson(), a);
             String ds = merged.path("start_date_local").asText("");
             if (ds.length() >= 19) row.setStartDateLocal(java.time.LocalDateTime.parse(ds.substring(0, 19)));
             if (merged.hasNonNull("moving_time")) row.setMovingTimeS(merged.get("moving_time").asInt());
             row.setTrainingLoad(merged.path("icu_training_load").asDouble(0));
             if (merged.hasNonNull("type")) row.setActivityType(merged.get("type").asText());
-            sanitizePayloadPii(merged);
+            payloads.sanitizePayloadPii(merged);
             String newPayload = objectMapper.writeValueAsString(merged);
             if (row.getId() != null && newPayload.equals(row.getPayloadJson())) return;
             row.setPayloadJson(newPayload);
@@ -630,275 +438,5 @@ public class IntervalsMirrorService {
         } catch (Exception e) {
             log.debug("Daily-load delete failed for {} on {}: {}", userId, date, e.getMessage());
         }
-    }
-
-
-    /**
-     * Persist every event in an Intervals events array. Upstream copies of
-     * locally created events (linked via {@code sgen_intervals_id} in the
-     * local payload) merge into the local-master row instead of creating a
-     * second row keyed by the upstream id — without this the calendar would
-     * show every locally created event twice.
-     */
-    public void saveEvents(Long userId, JsonNode events) {
-        if (events == null || !events.isArray() || events.isEmpty()) return;
-        var ids = new java.util.ArrayList<String>();
-        for (JsonNode ev : events) {
-            String id = ev.path("id").asText("");
-            if (!id.isBlank()) ids.add(id);
-        }
-        var existing = new java.util.HashMap<String, IntervalsEvent>();
-        if (!ids.isEmpty()) {
-            for (var r : eventRepository.findByUserIdAndEventIdIn(userId, ids)) {
-                existing.put(r.getEventId(), r);
-            }
-        }
-        var linkedLocal = localEventRowsByUpstreamId(userId);
-        for (JsonNode ev : events) {
-            try {
-                String id = ev.path("id").asText("");
-                if (id.isBlank()) continue;
-                var localRow = linkedLocal.get(ev.path("id").asLong(Long.MIN_VALUE));
-                if (localRow != null) {
-                    mergeUpstreamEventIntoLocal(userId, localRow, ev);
-                    continue;
-                }
-                var row = existing.getOrDefault(id,
-                        IntervalsEvent.builder().userId(userId).eventId(id).build());
-                String ds = ev.path("start_date_local").asText("");
-                if (ds.length() >= 19) row.setStartDateLocal(java.time.LocalDateTime.parse(ds.substring(0, 19)));
-                row.setCategory(ev.path("category").asText(null));
-                sanitizePayloadPii(ev);
-                row.setPayloadJson(objectMapper.writeValueAsString(ev));
-                eventRepository.save(row);
-            } catch (Exception e) {
-                log.debug("Mirror persist event failed: {}", e.getMessage());
-            }
-        }
-    }
-
-    /**
-     * sgen_intervals_id -> local-master event row. The link only lives
-     * inside the payload, so the rows are scanned once per ingest batch —
-     * the table is small (one row per event).
-     */
-    private java.util.Map<Long, IntervalsEvent> localEventRowsByUpstreamId(Long userId) {
-        var map = new java.util.HashMap<Long, IntervalsEvent>();
-        for (var row : eventRepository.findByUserId(userId)) {
-            try {
-                long upstreamId = objectMapper.readTree(row.getPayloadJson())
-                        .path("sgen_intervals_id").asLong(Long.MIN_VALUE);
-                if (upstreamId != Long.MIN_VALUE) map.put(upstreamId, row);
-            } catch (Exception e) {
-                log.debug("Event {} payload unparsable, skipping upstream link: {}",
-                        row.getEventId(), e.getMessage());
-            }
-        }
-        return map;
-    }
-
-    /**
-     * Merge the upstream copy into its local-master row so upstream edits
-     * propagate. The negative local id stays authoritative — it is what
-     * calendar_events and garmin_workout_pushes reference. Also drops any
-     * legacy duplicate row keyed by the upstream id (written before the
-     * link existed).
-     */
-    private void mergeUpstreamEventIntoLocal(Long userId, IntervalsEvent localRow, JsonNode upstream) {
-        try {
-            String upstreamId = upstream.path("id").asText("");
-            var dup = eventRepository.findByUserIdAndEventId(userId, upstreamId).orElse(null);
-            if (dup != null && !dup.getId().equals(localRow.getId())) {
-                eventRepository.delete(dup);
-            }
-            var local = (ObjectNode) objectMapper.readTree(localRow.getPayloadJson());
-            var incoming = (ObjectNode) upstream.deepCopy();
-            incoming.remove("id"); // the negative local id stays authoritative
-            local.setAll(incoming);
-            local.put("sgen_local", true);
-            local.put("sgen_intervals_id", upstream.path("id").asLong());
-            sanitizePayloadPii(local);
-            localRow.setPayloadJson(objectMapper.writeValueAsString(local));
-            String ds = upstream.path("start_date_local").asText("");
-            if (ds.length() >= 19) localRow.setStartDateLocal(java.time.LocalDateTime.parse(ds.substring(0, 19)));
-            localRow.setCategory(upstream.path("category").asText(null));
-            eventRepository.save(localRow);
-        } catch (Exception e) {
-            log.debug("Upstream merge into local event failed: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * Delete mirror events in [from,to] whose ids are absent from keepIds
-     * (removed upstream). Local-master events — negative ids or an
-     * {@code sgen_local} payload marker — are never pruned: the app owns
-     * them regardless of upstream state.
-     */
-    @org.springframework.transaction.annotation.Transactional
-    public void pruneEvents(Long userId, java.time.LocalDateTime from,
-                            java.time.LocalDateTime to, java.util.Set<String> keepIds) {
-        try {
-            for (var row : eventRepository
-                    .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(userId, from, to)) {
-                if (keepIds.contains(row.getEventId()) || isLocalEvent(row)) continue;
-                eventRepository.delete(row);
-                log.debug("Pruned mirror event {} (deleted upstream)", row.getEventId());
-            }
-        } catch (Exception e) {
-            log.debug("Mirror event prune failed: {}", e.getMessage());
-        }
-    }
-
-    /** Events created in the app carry a negative id or the sgen_local marker. */
-    private boolean isLocalEvent(IntervalsEvent row) {
-        try {
-            if (Integer.parseInt(row.getEventId()) < 0) return true;
-        } catch (NumberFormatException e) {
-            // Non-numeric ids are upstream ids, not local — fall through.
-        }
-        try {
-            return objectMapper.readTree(row.getPayloadJson()).path("sgen_local").asBoolean(false);
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    /** Persist a mirrored document (athlete profile, sport settings). */
-    public void saveDoc(Long userId, String docKey, JsonNode doc) {
-        if (doc == null || docKey == null) return;
-        try {
-            var row = documentRepository.findByUserIdAndDocKey(userId, docKey)
-                    .orElseGet(() -> com.sgen.entity.IntervalsDocument.builder()
-                            .userId(userId).docKey(docKey).build());
-            sanitizePayloadPii(doc);
-            row.setPayloadJson(objectMapper.writeValueAsString(doc));
-            documentRepository.save(row);
-        } catch (Exception e) {
-            log.warn("Mirror persist doc {} failed: {}", docKey, e.getMessage());
-        }
-    }
-
-    /**
-     * Several consumers read {@code athlete.sportSettings}, so the
-     * separately stored sport-settings doc is embedded back into the
-     * athlete node at serve time. The dedicated array always wins over
-     * any embedded copy — the athlete doc may carry a stale snapshot from
-     * an earlier fetch while sport-settings changed independently.
-     */
-    public void embedSportSettings(JsonNode athlete, JsonNode sportSettings) {
-        if (athlete instanceof ObjectNode a
-                && sportSettings != null && sportSettings.isArray()) {
-            a.set("sportSettings", sportSettings);
-        }
-    }
-
-    /** True when the mirrored document was saved within maxAgeMinutes. */
-    public boolean docFresh(Long userId, String docKey, long maxAgeMinutes) {
-        var row = documentRepository.findByUserIdAndDocKey(userId, docKey).orElse(null);
-        return row != null && row.getUpdatedAt() != null
-                && row.getUpdatedAt().isAfter(java.time.LocalDateTime.now().minusMinutes(maxAgeMinutes));
-    }
-
-    /** Read a mirrored document, or null when absent. */
-    public JsonNode getDoc(Long userId, String docKey) {
-        try {
-            var row = documentRepository.findByUserIdAndDocKey(userId, docKey).orElse(null);
-            return row != null ? objectMapper.readTree(row.getPayloadJson()) : null;
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /**
-     * Intervals embeds the athlete's email in activity `external_id`
-     * (e.g. "user@example.com_123456.fit") and possibly elsewhere. The mirror
-     * stores payloads for local serving only — personal identifiers are
-     * masked before persisting so the DB never retains them.
-     */
-    private static final java.util.regex.Pattern EMAIL_PATTERN =
-            java.util.regex.Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
-
-    private String sanitizeJsonString(String json) {
-        try {
-            JsonNode node = objectMapper.readTree(json);
-            sanitizePayloadPii(node);
-            return objectMapper.writeValueAsString(node);
-        } catch (Exception e) {
-            return json;
-        }
-    }
-
-    private void sanitizePayloadPii(com.fasterxml.jackson.databind.JsonNode node) {
-        if (node instanceof com.fasterxml.jackson.databind.node.ObjectNode obj) {
-            var fields = obj.fields();
-            while (fields.hasNext()) {
-                var e = fields.next();
-                JsonNode v = e.getValue();
-                if (v.isTextual()) {
-                    var m = EMAIL_PATTERN.matcher(v.asText());
-                    if (m.find()) obj.put(e.getKey(), m.replaceAll("[redacted-email]"));
-                } else {
-                    sanitizePayloadPii(v);
-                }
-            }
-        } else if (node instanceof com.fasterxml.jackson.databind.node.ArrayNode arr) {
-            for (int i = 0; i < arr.size(); i++) {
-                JsonNode v = arr.get(i);
-                if (v.isTextual()) {
-                    var m = EMAIL_PATTERN.matcher(v.asText());
-                    if (m.find()) arr.set(i, com.fasterxml.jackson.databind.node.TextNode.valueOf(
-                            m.replaceAll("[redacted-email]")));
-                } else {
-                    sanitizePayloadPii(v);
-                }
-            }
-        }
-    }
-
-    /** Extract the served fields into real columns at persist time. */
-    private void projectWellnessFields(com.sgen.entity.IntervalsWellness row, JsonNode w) {
-        try {
-            row.setCtl(num(w, "ctl")); row.setAtl(num(w, "atl")); row.setTsb(num(w, "tsb"));
-            row.setRampRate(num(w, "rampRate")); row.setHrv(num(w, "hrv"));
-            row.setRestingHr(intNum(w, "restingHR"));
-            row.setSleepSecs(intNum(w, "sleepSecs")); row.setSleepScore(num(w, "sleepScore"));
-            row.setWeightKg(num(w, "weight")); row.setSpO2(num(w, "spO2"));
-            row.setReadiness(num(w, "readiness")); row.setFatigue(num(w, "fatigue"));
-            row.setMood(num(w, "mood")); row.setSoreness(num(w, "soreness"));
-            row.setStress(num(w, "stress"));
-            row.setProjected(true);
-        } catch (Exception e) {
-            log.debug("Wellness projection failed for {}: {}", row.getWellnessDate(), e.getMessage());
-        }
-    }
-
-    /** Build the served map straight from columns — no JSON parsing. */
-    private java.util.Map<String, Object> projectedWellnessMap(com.sgen.entity.IntervalsWellness r) {
-        var m = new java.util.HashMap<String, Object>();
-        m.put("id", r.getWellnessDate().toString());
-        if (r.getCtl() != null) m.put("ctl", r.getCtl());
-        if (r.getAtl() != null) m.put("atl", r.getAtl());
-        if (r.getTsb() != null) m.put("tsb", r.getTsb());
-        if (r.getRampRate() != null) m.put("rampRate", r.getRampRate());
-        if (r.getHrv() != null) m.put("hrv", r.getHrv());
-        if (r.getRestingHr() != null) m.put("restingHR", r.getRestingHr());
-        if (r.getSleepSecs() != null) m.put("sleepSecs", r.getSleepSecs());
-        if (r.getSleepScore() != null) m.put("sleepScore", r.getSleepScore());
-        if (r.getWeightKg() != null) m.put("weight", r.getWeightKg());
-        if (r.getSpO2() != null) m.put("spO2", r.getSpO2());
-        if (r.getReadiness() != null) m.put("readiness", r.getReadiness());
-        if (r.getFatigue() != null) m.put("fatigue", r.getFatigue());
-        if (r.getMood() != null) m.put("mood", r.getMood());
-        if (r.getSoreness() != null) m.put("soreness", r.getSoreness());
-        if (r.getStress() != null) m.put("stress", r.getStress());
-        return m;
-    }
-
-    private Double num(JsonNode n, String k) {
-        return n.hasNonNull(k) && n.get(k).isNumber() ? n.get(k).asDouble() : null;
-    }
-
-    private Integer intNum(JsonNode n, String k) {
-        return n.hasNonNull(k) && n.get(k).isNumber() ? n.get(k).asInt() : null;
     }
 }

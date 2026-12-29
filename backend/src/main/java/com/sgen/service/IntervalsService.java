@@ -56,6 +56,8 @@ public class IntervalsService {
     private final com.sgen.repository.IntervalsActivityStreamsRepository intervalsStreamsRepository;
     private final com.sgen.repository.IntervalsEventRepository intervalsEventRepository;
     private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsAthleteMirrorStore athleteMirrorStore;
+    private final com.sgen.service.garmin.IntervalsDocStore docStore;
     private final IntervalsImageService intervalsImageService;
     private final IntervalsStatsService statsService;
     private final IntervalsApiClient intervalsApi;
@@ -75,7 +77,7 @@ public class IntervalsService {
         allData.put("activities", activities);
         allData.put("athlete", mirroredDocOrEmpty(uid, "athlete"));
         allData.put("sportSettings", mirroredDocOrEmpty(uid, "sport-settings"));
-        intervalsMirrorService.embedSportSettings(
+        docStore.embedSportSettings(
                 (JsonNode) allData.get("athlete"), (JsonNode) allData.get("sportSettings"));
         // Mirror events survive a credential removal — local-master events
         // (negative ids) stay editable/deletable.
@@ -94,7 +96,7 @@ public class IntervalsService {
 
     private JsonNode mirroredDocOrEmpty(Long uid, String kind) {
         try {
-            String json = intervalsMirrorService.findAthleteJson(uid, kind);
+            String json = athleteMirrorStore.findAthleteJson(uid, kind);
             if (json != null) return objectMapper.readTree(json);
         } catch (Exception e) {
             log.debug("Mirrored {} doc unparsable, serving empty: {}", kind, e.getMessage());
@@ -176,14 +178,14 @@ public class IntervalsService {
         // Athlete profile + sport settings — same DB-first / API / persist shape
         CompletableFuture<JsonNode> athleteFuture = CompletableFuture.supplyAsync(
                 () -> fetchMirroredDoc(ctx, garminConnected, "athlete", "/api/v1/athlete/{id}",
-                        (uid, json) -> intervalsMirrorService.saveAthleteProfile(uid, json, null),
+                        (uid, json) -> athleteMirrorStore.saveAthleteProfile(uid, json, null),
                         "athlete profile"),
                 executorService);
 
         CompletableFuture<JsonNode> sportSettingsFuture = CompletableFuture.supplyAsync(
                 () -> fetchMirroredDoc(ctx, garminConnected, "sport-settings",
                         "/api/v1/athlete/{id}/sport-settings",
-                        (uid, json) -> intervalsMirrorService.saveAthleteProfile(uid, null, json),
+                        (uid, json) -> athleteMirrorStore.saveAthleteProfile(uid, null, json),
                         "sport settings"),
                 executorService);
 
@@ -197,13 +199,13 @@ public class IntervalsService {
             allData.put("sportSettings", sportSettingsFuture.getNow(null));
             // intervals.icu dropped sportSettings from the athlete doc —
             // consumers read athlete.sportSettings, so embed it back.
-            intervalsMirrorService.embedSportSettings(
+            docStore.embedSportSettings(
                     (JsonNode) allData.get("athlete"), (JsonNode) allData.get("sportSettings"));
             if (garminConnected) {
                 JsonNode a = (JsonNode) allData.get("athlete");
                 JsonNode ss = (JsonNode) allData.get("sportSettings");
-                if (a != null) intervalsMirrorService.saveDoc(ctx.user.getId(), "athlete", a);
-                if (ss != null) intervalsMirrorService.saveDoc(ctx.user.getId(), "sportSettings", ss);
+                if (a != null) docStore.saveDoc(ctx.user.getId(), "athlete", a);
+                if (ss != null) docStore.saveDoc(ctx.user.getId(), "sportSettings", ss);
             }
             allData.put("events", eventsFuture.getNow(null));
         } catch (Exception e) {
@@ -334,8 +336,8 @@ public class IntervalsService {
                                       String label) {
         Long uid = ctx.user.getId();
         String username = ctx.user.getUsername();
-        if (garminConnected && intervalsMirrorService.athleteMirrorFresh(uid, 24)) {
-            String cached = intervalsMirrorService.findAthleteJson(uid, docKey);
+        if (garminConnected && athleteMirrorStore.athleteMirrorFresh(uid, 24)) {
+            String cached = athleteMirrorStore.findAthleteJson(uid, docKey);
             if (cached != null) {
                 try {
                     log.debug("SOURCE=DB user {} {} served from local mirror", username, label);
@@ -353,7 +355,7 @@ public class IntervalsService {
         } catch (Exception e) {
             log.error("Failed to fetch {}: {}", label, e.getMessage(), e);
             if (garminConnected) {
-                String cached = intervalsMirrorService.findAthleteJson(uid, docKey);
+                String cached = athleteMirrorStore.findAthleteJson(uid, docKey);
                 if (cached != null) {
                     try {
                         log.debug("SOURCE=DB user {} stale {} served from local mirror", username, label);

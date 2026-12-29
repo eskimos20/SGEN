@@ -54,6 +54,7 @@ public class LocalAchievementDetectionService {
 
     private final IntervalsActivityAnalysisService analysisService;
     private final IntervalsMirrorService mirrorService;
+    private final com.sgen.service.garmin.IntervalsDocStore docStore;
     private final IntervalsAthleteService athleteService;
     private final UserPowerRecordRepository powerRecordRepository;
     private final UserPaceRecordRepository paceRecordRepository;
@@ -189,7 +190,7 @@ public class LocalAchievementDetectionService {
 
             if (!createAchievements) return; // thresholds notifications gated
 
-            JsonNode sportSettings = mirrorService.getDoc(userId, "sportSettings");
+            JsonNode sportSettings = docStore.getDoc(userId, "sportSettings");
             if (sportSettings == null) return; // thresholds unknown — skip FTP/LTHR
 
             // FTP_UP — max(0.80 * 5min, 0.95 * 20min) vs current FTP

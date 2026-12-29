@@ -36,6 +36,7 @@ public class IntervalsActivityFeedService {
     private final com.sgen.repository.IntervalsActivityRepository intervalsActivityRepository;
     private final com.sgen.repository.IntervalsActivityStreamsRepository intervalsStreamsRepository;
     private final IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsDocStore docStore;
     private final IntervalsApiClient intervalsApi;
 
     private final ExecutorService executorService = Executors.newFixedThreadPool(PARALLEL_REQUESTS);
@@ -61,7 +62,7 @@ public class IntervalsActivityFeedService {
             // restricted GARMIN_CONNECT shells) does not trigger the full
             // list+hydrate import on every dashboard load.
             if (intervalsActivityRepository.countByUserId(uid) > 0
-                    || intervalsMirrorService.getDoc(uid, "activities-seeded") != null) {
+                    || docStore.getDoc(uid, "activities-seeded") != null) {
                 // Non-Garmin sources (Zwift, Strava uploads, ...) only reach
                 // us via Intervals — top up the mirror with anything new
                 // before serving it.
@@ -72,7 +73,7 @@ public class IntervalsActivityFeedService {
             // Mark seeded only when the import actually ran — a failed fetch
             // must be retried on the next request.
             if (imported != null) {
-                intervalsMirrorService.saveDoc(uid, "activities-seeded",
+                docStore.saveDoc(uid, "activities-seeded",
                         objectMapper.createObjectNode().put("done", true));
             }
             return imported;

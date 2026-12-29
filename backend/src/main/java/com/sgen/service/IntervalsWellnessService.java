@@ -22,6 +22,7 @@ public class IntervalsWellnessService {
     private final ObjectMapper objectMapper;
     private final com.sgen.service.garmin.GarminClientFactory garminClientFactory;
     private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsWellnessMirror intervalsWellnessMirror;
     private final IntervalsService intervalsService;
     private final IntervalsStatsService statsService;
     private final com.sgen.util.IntervalsApiRateLimiter rateLimiter;
@@ -66,7 +67,7 @@ public class IntervalsWellnessService {
                 throw new RuntimeException("Intervals.icu is not configured");
             }
             for (Map<String, Object> update : updates) {
-                intervalsMirrorService.mergeWellnessUpdate(user.getId(), update);
+                intervalsWellnessMirror.mergeWellnessUpdate(user.getId(), update);
             }
             return objectMapper.valueToTree(updates);
         }
@@ -80,7 +81,7 @@ public class IntervalsWellnessService {
             // Garmin-connected: mirror the manual edits locally too.
             if (garminClientFactory.isConnected(ctx.user.getId())) {
                 for (Map<String, Object> update : updates) {
-                    intervalsMirrorService.mergeWellnessUpdate(ctx.user.getId(), update);
+                    intervalsWellnessMirror.mergeWellnessUpdate(ctx.user.getId(), update);
                 }
             }
             return response;

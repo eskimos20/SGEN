@@ -27,6 +27,7 @@ public class IntervalsGearService {
     private final com.sgen.service.garmin.GarminMergeService garminMergeService;
     private final com.sgen.service.garmin.GarminClientFactory garminClientFactory;
     private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsDocStore docStore;
     private final com.sgen.util.IntervalsApiRateLimiter rateLimiter;
 
     private static final String GEAR_DOC_KEY = "gear";
@@ -49,8 +50,8 @@ public class IntervalsGearService {
         ApiContext ctx = clientFactory.buildContext(userService, username);
         Long uid = ctx.user.getId();
         boolean garminConnected = garminClientFactory.isConnected(uid);
-        if (garminConnected && intervalsMirrorService.docFresh(uid, GEAR_DOC_KEY, GEAR_DOC_TTL_MINUTES)) {
-            var cached = intervalsMirrorService.getDoc(uid, GEAR_DOC_KEY);
+        if (garminConnected && docStore.docFresh(uid, GEAR_DOC_KEY, GEAR_DOC_TTL_MINUTES)) {
+            var cached = docStore.getDoc(uid, GEAR_DOC_KEY);
             if (cached != null) {
                 log.debug("SOURCE=DB user {} gear served from local mirror", username);
                 return cached;
@@ -59,12 +60,12 @@ public class IntervalsGearService {
         try {
             String json = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/gear", ctx.user.getIntervalsAthleteId());
             var parsed = objectMapper.readTree(json);
-            if (garminConnected) intervalsMirrorService.saveDoc(uid, GEAR_DOC_KEY, parsed);
+            if (garminConnected) docStore.saveDoc(uid, GEAR_DOC_KEY, parsed);
             return parsed;
         } catch (Exception e) {
             log.error("Failed to fetch gear: {}", e.getMessage());
             if (garminConnected) {
-                var cached = intervalsMirrorService.getDoc(uid, GEAR_DOC_KEY);
+                var cached = docStore.getDoc(uid, GEAR_DOC_KEY);
                 if (cached != null) {
                     log.debug("SOURCE=DB user {} stale gear served from local mirror", username);
                     return cached;
@@ -85,7 +86,7 @@ public class IntervalsGearService {
             String json = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/gear",
                     ctx.user.getIntervalsAthleteId());
             if (json != null) {
-                intervalsMirrorService.saveDoc(ctx.user.getId(), GEAR_DOC_KEY, objectMapper.readTree(json));
+                docStore.saveDoc(ctx.user.getId(), GEAR_DOC_KEY, objectMapper.readTree(json));
             }
         } catch (Exception e) {
             log.debug("Gear mirror refresh after write skipped: {}", e.getMessage());

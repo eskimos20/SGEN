@@ -33,6 +33,7 @@ public class GarminSportSettingsService {
     private final IntervalsAthleteService intervalsAthleteService;
     private final UserRepository userRepository;
     private final IntervalsMirrorService intervalsMirrorService;
+    private final IntervalsAthleteMirrorStore athleteMirrorStore;
     private final GarminClientFactory garminClientFactory;
     private final ObjectMapper objectMapper;
 
@@ -120,7 +121,7 @@ public class GarminSportSettingsService {
     private JsonNode sportSettings(Long userId) {
         boolean garmin = garminClientFactory.isConnected(userId);
         if (garmin) {
-            String cached = intervalsMirrorService.findAthleteJson(userId, "sport-settings");
+            String cached = athleteMirrorStore.findAthleteJson(userId, "sport-settings");
             JsonNode parsed = JsonPayloads.readOrNull(objectMapper, cached, "sport-settings");
             if (parsed != null) return parsed;
         }
@@ -129,7 +130,7 @@ public class GarminSportSettingsService {
         JsonNode settings = intervalsAthleteService.getSportSettings(username);
         if (settings != null && garmin) {
             bestEffort(() -> {
-                intervalsMirrorService.saveAthleteProfile(userId, null,
+                athleteMirrorStore.saveAthleteProfile(userId, null,
                         writeOrNull(settings));
                 return null;
             }, "Sport-settings mirror write");
@@ -141,7 +142,7 @@ public class GarminSportSettingsService {
     private JsonNode athlete(Long userId) {
         boolean garmin = garminClientFactory.isConnected(userId);
         if (garmin) {
-            String cached = intervalsMirrorService.findAthleteJson(userId, "athlete");
+            String cached = athleteMirrorStore.findAthleteJson(userId, "athlete");
             JsonNode parsed = JsonPayloads.readOrNull(objectMapper, cached, "athlete profile");
             if (parsed != null) return parsed;
         }
@@ -151,7 +152,7 @@ public class GarminSportSettingsService {
             JsonNode a = (JsonNode) intervalsAthleteService.getAthleteProfile(username).get("athlete");
             if (a != null && garmin) {
                 bestEffort(() -> {
-                    intervalsMirrorService.saveAthleteProfile(userId, writeOrNull(a), null);
+                    athleteMirrorStore.saveAthleteProfile(userId, writeOrNull(a), null);
                     return null;
                 }, "Athlete mirror write");
             }

@@ -39,6 +39,7 @@ public class CalendarController {
     private final IntervalsWellnessService wellnessService;
     private final CalendarEventService calendarEventService;
     private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsWellnessMirror intervalsWellnessMirror;
 
     @GetMapping("/calendar")
     public ResponseEntity<?> getCalendarEvents(
@@ -199,7 +200,7 @@ public class CalendarController {
             org.slf4j.LoggerFactory.getLogger(CalendarController.class)
                     .debug("SOURCE=DB user {} wellness served from local mirror {}-{}",
                             authentication.getName(), oldest, newest);
-            base = intervalsMirrorService.findWellnessPayloads(user.getId(),
+            base = intervalsWellnessMirror.findWellnessPayloads(user.getId(),
                     java.time.LocalDate.parse(oldest), java.time.LocalDate.parse(newest));
         } else if (hasIntervals) {
             org.slf4j.LoggerFactory.getLogger(CalendarController.class)

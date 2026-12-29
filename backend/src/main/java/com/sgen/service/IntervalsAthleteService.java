@@ -28,7 +28,8 @@ public class IntervalsAthleteService {
     private final ZwiftService zwiftService;
     private final com.sgen.util.IntervalsApiRateLimiter rateLimiter;
     private final com.sgen.service.garmin.GarminClientFactory garminClientFactory;
-    private final com.sgen.service.garmin.IntervalsMirrorService intervalsMirrorService;
+    private final com.sgen.service.garmin.IntervalsAthleteMirrorStore athleteStore;
+    private final com.sgen.service.garmin.IntervalsDocStore docStore;
 
     @Value("${intervals.api.base-url}")
     private String intervalsBaseUrl;
@@ -46,13 +47,13 @@ public class IntervalsAthleteService {
         // Garmin-connected: the athlete mirror (kept ~daily-fresh by the
         // statistics fetch) serves both docs — only cold pieces hit the API.
         if (garmin) {
-            String cachedAthlete = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "athlete");
+            String cachedAthlete = athleteStore.findAthleteJson(ctx.user.getId(), "athlete");
             if (cachedAthlete != null) {
                 com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
                         objectMapper, cachedAthlete, "athlete profile");
                 if (parsed != null) profile.put("athlete", parsed);
             }
-            String cachedSettings = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "sport-settings");
+            String cachedSettings = athleteStore.findAthleteJson(ctx.user.getId(), "sport-settings");
             if (cachedSettings != null) {
                 com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
                         objectMapper, cachedSettings, "sport settings");
@@ -69,7 +70,7 @@ public class IntervalsAthleteService {
             try {
                 String athleteJson = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}", athleteId);
                 profile.put("athlete", objectMapper.readTree(athleteJson));
-                if (garmin) intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), athleteJson, null);
+                if (garmin) athleteStore.saveAthleteProfile(ctx.user.getId(), athleteJson, null);
             } catch (Exception e) {
                 profile.put("athleteError", e.getMessage());
             }
@@ -84,7 +85,7 @@ public class IntervalsAthleteService {
             try {
                 String sportSettingsJson = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/sport-settings", athleteId);
                 profile.put("sportSettings", objectMapper.readTree(sportSettingsJson));
-                if (garmin) intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, sportSettingsJson);
+                if (garmin) athleteStore.saveAthleteProfile(ctx.user.getId(), null, sportSettingsJson);
             } catch (Exception e) {
                 profile.put("sportSettingsError", e.getMessage());
             }
@@ -102,7 +103,7 @@ public class IntervalsAthleteService {
     private void embedSportSettings(Map<String, Object> profile) {
         if (profile.get("athlete") instanceof JsonNode a
                 && profile.get("sportSettings") instanceof JsonNode ss) {
-            intervalsMirrorService.embedSportSettings(a, ss);
+            docStore.embedSportSettings(a, ss);
         }
     }
 
@@ -168,7 +169,7 @@ public class IntervalsAthleteService {
                     try {
                         String fresh = intervalsApi.getString(ctx.client,
                                 "/api/v1/athlete/{id}", ctx.user.getIntervalsAthleteId());
-                        intervalsMirrorService.saveAthleteProfile(
+                        athleteStore.saveAthleteProfile(
                                 ctx.user.getId(), fresh, null);
                     } catch (Exception e) {
                         log.debug("Athlete mirror refresh failed, keeping stale copy: {}", e.getMessage());
@@ -217,7 +218,7 @@ public class IntervalsAthleteService {
         try {
             String fresh = intervalsApi.getString(ctx.client,
                     "/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId());
-            intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, fresh);
+            athleteStore.saveAthleteProfile(ctx.user.getId(), null, fresh);
         } catch (Exception e) {
             log.debug("Sport-settings mirror refresh failed, keeping stale copy: {}", e.getMessage());
         }
@@ -415,7 +416,7 @@ public class IntervalsAthleteService {
     public JsonNode getSportSettings(String username) {
         ApiContext ctx = clientFactory.buildContext(userService, username);
         if (garminClientFactory.isConnected(ctx.user.getId())) {
-            String cached = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "sport-settings");
+            String cached = athleteStore.findAthleteJson(ctx.user.getId(), "sport-settings");
             if (cached != null) {
                 com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
                         objectMapper, cached, "sport settings");
@@ -425,7 +426,7 @@ public class IntervalsAthleteService {
         try {
             String sportSettingsJson = intervalsApi.getString(ctx.client, "/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId());
             if (garminClientFactory.isConnected(ctx.user.getId()) && sportSettingsJson != null) {
-                intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, sportSettingsJson);
+                athleteStore.saveAthleteProfile(ctx.user.getId(), null, sportSettingsJson);
             }
             return objectMapper.readTree(sportSettingsJson);
         } catch (Exception e) {

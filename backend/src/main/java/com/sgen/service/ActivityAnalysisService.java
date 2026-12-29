@@ -8,6 +8,7 @@ import com.sgen.entity.User;
 import com.sgen.repository.ActivityAnalysisRepository;
 import com.sgen.repository.IntervalsActivityRepository;
 import com.sgen.repository.UserRepository;
+import com.sgen.service.garmin.IntervalsDocStore;
 import com.sgen.service.garmin.IntervalsMirrorService;
 import com.sgen.service.garmin.StreamsPersistedEvent;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +37,7 @@ public class ActivityAnalysisService {
     private final ActivityAnalysisRepository analysisRepository;
     private final IntervalsActivityRepository activityRepository;
     private final IntervalsMirrorService mirrorService;
+    private final IntervalsDocStore docStore;
     private final IntervalsActivityAnalysisService analysisService;
     private final PerformanceService performanceService;
     private final LocalAchievementDetectionService detectionService;
@@ -45,6 +47,7 @@ public class ActivityAnalysisService {
     public ActivityAnalysisService(ActivityAnalysisRepository analysisRepository,
                                    IntervalsActivityRepository activityRepository,
                                    IntervalsMirrorService mirrorService,
+                                   IntervalsDocStore docStore,
                                    IntervalsActivityAnalysisService analysisService,
                                    PerformanceService performanceService,
                                    LocalAchievementDetectionService detectionService,
@@ -53,6 +56,7 @@ public class ActivityAnalysisService {
         this.analysisRepository = analysisRepository;
         this.activityRepository = activityRepository;
         this.mirrorService = mirrorService;
+        this.docStore = docStore;
         this.analysisService = analysisService;
         this.performanceService = performanceService;
         this.detectionService = detectionService;
@@ -283,7 +287,7 @@ public class ActivityAnalysisService {
 
     private double weightFromAthleteDoc(Long userId) {
         try {
-            JsonNode athlete = mirrorService.getDoc(userId, "athlete");
+            JsonNode athlete = docStore.getDoc(userId, "athlete");
             if (athlete == null) return 0;
             double w = athlete.path("icu_weight").asDouble(0);
             return w > 0 ? w : athlete.path("weight").asDouble(0);

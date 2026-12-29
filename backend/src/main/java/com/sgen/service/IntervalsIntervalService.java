@@ -45,15 +45,6 @@ public class IntervalsIntervalService {
             return null;
         }
         if (garminConnected) {
-            String cached = intervalsMirrorService.findBestEffortsJson(uid, activityId);
-            if (cached != null) {
-                try {
-                    log.debug("SOURCE=DB user {} best-efforts served from local mirror: {}", username, activityId);
-                    return objectMapper.readTree(cached);
-                } catch (Exception e) {
-                    log.debug("Cached best-efforts for {} unparsable: {}", activityId, e.getMessage());
-                }
-            }
             // Never pull activity data from Intervals for Garmin-connected users.
             return null;
         }

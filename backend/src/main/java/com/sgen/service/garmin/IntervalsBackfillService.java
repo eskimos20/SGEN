@@ -40,6 +40,9 @@ public class IntervalsBackfillService {
     private final UserDailyLoadRepository dailyLoadRepository;
     private final GarminActivityRepository garminActivityRepository;
     private final IntervalsMirrorService mirrorService;
+    private final IntervalsWellnessMirror wellnessMirror;
+    private final IntervalsEventMirror eventMirror;
+    private final IntervalsAthleteMirrorStore athleteMirrorStore;
 
     private static final int MAX_YEARS_BACK = 15;
     private static final long CHUNK_PAUSE_MS = 1_500;
@@ -116,7 +119,7 @@ public class IntervalsBackfillService {
                             .queryParam("newest", newest)
                             .build(ctx.user.getIntervalsAthleteId()));
             if (eventsJson == null) return;
-            mirrorService.saveEvents(userId, objectMapper.readTree(eventsJson));
+            eventMirror.saveEvents(userId, objectMapper.readTree(eventsJson));
         } catch (Exception e) {
             log.warn("Backfill events {}-{} failed: {}", oldest, newest, e.getMessage());
         }
@@ -131,7 +134,7 @@ public class IntervalsBackfillService {
                             .queryParam("newest", newest)
                             .build(ctx.user.getIntervalsAthleteId()));
             if (wellnessJson == null) return;
-            mirrorService.saveWellness(userId, objectMapper.readTree(wellnessJson));
+            wellnessMirror.saveWellness(userId, objectMapper.readTree(wellnessJson));
         } catch (Exception e) {
             log.debug("Backfill wellness {}-{} failed: {}", oldest, newest, e.getMessage());
         }
@@ -156,7 +159,7 @@ public class IntervalsBackfillService {
             try {
                 String athleteJson = intervalsApi.getString(client, "/api/v1/athlete/{id}", athleteId);
                 String settingsJson = intervalsApi.getString(client, "/api/v1/athlete/{id}/sport-settings", athleteId);
-                mirrorService.saveAthleteProfile(ctx.user.getId(), athleteJson, settingsJson);
+                athleteMirrorStore.saveAthleteProfile(ctx.user.getId(), athleteJson, settingsJson);
             } catch (Exception e) {
                 log.debug("Backfill athlete profile failed: {}", e.getMessage());
             }

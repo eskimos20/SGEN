@@ -26,7 +26,6 @@ public class IntervalsImageService {
     private final UserService userService;
     private final IntervalsClientFactory clientFactory;
     private final GarminClientFactory garminClientFactory;
-    private final IntervalsMirrorService intervalsMirrorService;
     private final IntervalsApiClient intervalsApi;
 
     public byte[] getImage(String username, String activityId, String kind) {
@@ -35,13 +34,9 @@ public class IntervalsImageService {
         Long uid = userService.getUserEntityByUsername(username).getId();
         boolean garminConnected = garminClientFactory.isConnected(uid);
         if (garminConnected || (activityId != null && activityId.startsWith("garmin_"))) {
-            byte[] cached = intervalsMirrorService.findImage(uid, activityId, kind);
-            if (cached != null && cached.length > 0) {
-                log.debug("SOURCE=DB user {} {}.png served from local mirror: {}", username, kind, activityId);
-                return cached;
-            }
             // No Intervals fetch — activity data (including rendered images)
-            // is local-only for Garmin-connected users.
+            // is local-only for Garmin-connected users, and rendered images
+            // are never generated locally.
             return null;
         }
         ApiContext ctx = clientFactory.buildContext(userService, username);
