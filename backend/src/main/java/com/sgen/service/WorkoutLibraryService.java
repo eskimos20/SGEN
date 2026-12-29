@@ -26,6 +26,7 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class WorkoutLibraryService {
 
+    private final WorkoutSelector workoutSelector;
     private final ObjectMapper objectMapper;
     private final WorkoutFileScanner workoutFileScanner;
 
@@ -71,64 +72,11 @@ public class WorkoutLibraryService {
         List<WorkoutTemplate> categoryWorkouts = workoutLibrary.get(normalizedCategory);
         if (categoryWorkouts == null || categoryWorkouts.isEmpty()) return null;
 
-        final int minDuration = minDurationParam >= 0 ? minDurationParam : (int) (maxDuration * 0.60);
-        List<WorkoutTemplate> validWorkouts = categoryWorkouts.stream()
-                .filter(w -> w.getDurationMinutes() >= minDuration && w.getDurationMinutes() <= maxDuration)
-                .collect(Collectors.toList());
+        WorkoutTemplate selected = workoutSelector.selectWorkout(categoryWorkouts, normalizedCategory,
+                maxDuration, minDurationParam, progressionScale, ThreadLocalRandom.current());
+        if (selected == null) return null;
 
-        if (validWorkouts.isEmpty()) {
-            log.warn("No valid workouts for {} with duration {}-{}", normalizedCategory, minDuration, maxDuration);
-            return null;
-        }
-
-        double avgTSS = validWorkouts.stream().mapToInt(WorkoutTemplate::getEstimatedTSS).average().orElse(50.0);
-        double targetTSS = avgTSS * progressionScale;
-
-        validWorkouts.sort((a, b) -> Double.compare(
-                Math.abs(a.getEstimatedTSS() - targetTSS),
-                Math.abs(b.getEstimatedTSS() - targetTSS)));
-
-        double bestDiff = Math.abs(validWorkouts.get(0).getEstimatedTSS() - targetTSS);
-        double tolerance = Math.max(bestDiff * 1.5, 5);
-        List<WorkoutTemplate> closest = validWorkouts.stream()
-                .filter(w -> Math.abs(w.getEstimatedTSS() - targetTSS) <= tolerance)
-                .collect(Collectors.toList());
-
-        WorkoutTemplate selected = closest.get(ThreadLocalRandom.current().nextInt(closest.size()));
-
-        String workoutName = (selected.getShortDescription() != null && !selected.getShortDescription().isBlank())
-                ? String.format("%s TSS%d %s", normalizedCategory, selected.getEstimatedTSS(), selected.getShortDescription())
-                : String.format("%s TSS%d", normalizedCategory, selected.getEstimatedTSS());
-
-        ObjectNode event = objectMapper.createObjectNode();
-        event.put("start_date_local", date + "T00:00:00");
-        event.put("name", workoutName);
-        event.put("description", selected.getDescription());
-        event.put("type", "Running".equals(activityType) ? "Run" : "Ride");
-        event.put("category", "WORKOUT");
-        event.put("originalFileName", selected.getOriginalFileName());
-
-        ObjectNode workoutDoc = (ObjectNode) selected.getWorkoutDoc().deepCopy();
-        workoutDoc.put("sport_type", activityType);
-        event.set("workout_doc", workoutDoc);
-
-        if (selected.getShortDescription() != null) {
-            event.put("shortDescription", selected.getShortDescription());
-        }
-
-        String zwoFilePath = selected.getZwoFilePath();
-        if (zwoFilePath != null) {
-            try {
-                String zwoContent = Files.readString(Path.of(zwoFilePath));
-                if ("Running".equals(activityType)) {
-                    zwoContent = zwoContent.replace("<sportType>bike</sportType>", "<sportType>run</sportType>");
-                }
-                event.put("file_contents", zwoContent);
-                event.put("filename", normalizedCategory + "_TSS_" + selected.getEstimatedTSS() + ".zwo");
-            } catch (Exception e) {
-                log.warn("Failed to read ZWO file {}: {}", zwoFilePath, e.getMessage());
-            }
-        }
+        ObjectNode event = workoutSelector.buildEvent(selected, normalizedCategory, date, activityType);
 
         return event;
     }

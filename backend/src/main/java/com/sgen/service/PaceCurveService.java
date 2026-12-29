@@ -21,6 +21,7 @@ import java.util.*;
 @Slf4j
 public class PaceCurveService {
 
+    private final com.sgen.service.garmin.GarminActivityLookup garminActivityLookup;
     private final com.sgen.service.IntervalsApiClient intervalsApi;
     private final ObjectMapper objectMapper;
     private final IntervalsClientFactory clientFactory;
@@ -101,9 +102,8 @@ public class PaceCurveService {
     /** Pace curve for a garmin_ activity from garmin_activities + stored streams. */
     private PaceCurveResult localPaceCurveFromGarmin(Long uid, String activityId) {
         try {
-            Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-            var act = garminActivityRepository.findById(gid)
-                    .filter(a -> a.getUserId().equals(uid)).orElse(null);
+            Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
+            var act = garminActivityLookup.findOwned(uid, activityId);
             if (act == null) return null;
             var srow = garminActivityStreamsRepository.findByActivityId(gid).orElse(null);
             if (srow == null || srow.getStreamsJson() == null) return null;

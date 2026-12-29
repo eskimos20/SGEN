@@ -17,6 +17,7 @@ import java.util.Map;
 @Slf4j
 public class IntervalsGearService {
 
+    private final com.sgen.service.garmin.GarminActivityLookup garminActivityLookup;
     private final com.sgen.service.IntervalsApiClient intervalsApi;
     private final UserService userService;
     private final IntervalsClientFactory clientFactory;
@@ -226,12 +227,8 @@ public class IntervalsGearService {
      */
     private JsonNode updateLocalActivityGear(String username, String activityId, String gearId) {
         Long uid = userService.getUserEntityByUsername(username).getId();
-        Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-        var act = garminActivityRepository.findById(gid)
-                .orElseThrow(() -> new RuntimeException("Garmin activity not found: " + activityId));
-        if (!act.getUserId().equals(uid)) {
-            throw new RuntimeException("Activity does not belong to user");
-        }
+        Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
+        var act = garminActivityLookup.requireOwned(uid, activityId);
         String upstreamId = act.getIntervalsActivityId();
         if (upstreamId == null || upstreamId.isBlank()) {
             if (act.getStartDateLocal() != null) {

@@ -55,4 +55,19 @@ public final class StreamWindows {
         }
         return bestAvg;
     }
+
+    /**
+     * HR (or any positive-valued stream sample) at an index — scans outward
+     * up to 30 samples when the sample itself is 0/missing, since HR straps
+     * drop out at exactly the boundaries we care about.
+     */
+    public static Integer positiveSampleAt(ArrayNode arr, int idx) {
+        if (arr == null || arr.isEmpty()) return null;
+        int i = Math.max(0, Math.min(idx, arr.size() - 1));
+        for (int d = 0; d < 30; d++) {
+            if (i - d >= 0) { double v = arr.get(i - d).asDouble(0); if (v > 0) return (int) Math.round(v); }
+            if (d > 0 && i + d < arr.size()) { double v = arr.get(i + d).asDouble(0); if (v > 0) return (int) Math.round(v); }
+        }
+        return null;
+    }
 }

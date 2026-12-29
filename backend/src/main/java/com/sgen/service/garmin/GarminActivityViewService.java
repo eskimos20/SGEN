@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
+import com.sgen.util.StreamWindows;
 
 /**
  * Serves activity details for garmin_ activities in the same shape
@@ -80,8 +81,8 @@ public class GarminActivityViewService {
                 if (iv.getAvgHr() != null) o.put("average_heartrate", iv.getAvgHr());
                 // start/end HR stored at push time; fall back to the stored
                 // stream so rows saved before the fields existed still render.
-                Integer sHr = iv.getStartHr() != null ? iv.getStartHr() : hrAt(hrStream, iv.getStartIndex());
-                Integer eHr = iv.getEndHr() != null ? iv.getEndHr() : hrAt(hrStream, iv.getEndIndex() - 1);
+                Integer sHr = iv.getStartHr() != null ? iv.getStartHr() : StreamWindows.positiveSampleAt(hrStream, iv.getStartIndex());
+                Integer eHr = iv.getEndHr() != null ? iv.getEndHr() : StreamWindows.positiveSampleAt(hrStream, iv.getEndIndex() - 1);
                 if (sHr != null) o.put("start_hr", sHr);
                 if (eHr != null) o.put("end_hr", eHr);
                 if (iv.getHrr() != null) o.put("hrr", iv.getHrr());
@@ -107,16 +108,6 @@ public class GarminActivityViewService {
 
 
     /** HR at a stream index — scans outward when the sample itself is 0. */
-    private Integer hrAt(ArrayNode a, Integer idx) {
-        if (a == null || a.isEmpty() || idx == null) return null;
-        int i = Math.max(0, Math.min(idx, a.size() - 1));
-        for (int d = 0; d < 30; d++) {
-            if (i - d >= 0) { double v = a.get(i - d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-            if (d > 0 && i + d < a.size()) { double v = a.get(i + d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-        }
-        return null;
-    }
-
     private ObjectNode mapData(JsonNode streams, String activityType) {
         ObjectNode map = objectMapper.createObjectNode();
         // Frontend reads mapData.latlngs (same key as the Intervals /map payload).
@@ -126,14 +117,8 @@ public class GarminActivityViewService {
         // Only claim a map when at least two valid [lat,lng] pairs exist —
         // indoor sessions (strength etc.) store all-null latlng samples and
         // the frontend would otherwise render an empty Route Map box.
-        if (streams.get("latlng") instanceof com.fasterxml.jackson.databind.node.ArrayNode ll) {
-            int valid = 0;
-            for (JsonNode p : ll) {
-                if (p != null && p.isArray() && p.size() >= 2
-                        && p.get(0).isNumber() && p.get(1).isNumber()) valid++;
-            }
-            if (valid >= 2) map.set("latlngs", ll);
-        }
+        ObjectNode latlngs = com.sgen.util.LatlngMapPayload.build(objectMapper, streams);
+        if (latlngs.has("latlngs")) map.set("latlngs", latlngs.get("latlngs"));
         return map;
     }
 

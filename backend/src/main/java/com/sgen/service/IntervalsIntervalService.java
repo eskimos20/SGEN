@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import com.sgen.util.StreamWindows;
 
 /**
  * Intervals.icu interval operations: fetch/replace intervals on activities,
@@ -25,6 +26,7 @@ import java.util.Map;
 @Slf4j
 public class IntervalsIntervalService {
 
+    private final com.sgen.service.garmin.GarminActivityLookup garminActivityLookup;
     private final com.sgen.service.IntervalsApiClient intervalsApi;
     private final ObjectMapper objectMapper;
     private final IntervalsClientFactory clientFactory;
@@ -137,12 +139,8 @@ public class IntervalsIntervalService {
     public JsonNode updateLocalGarminIntervals(String username, String activityId,
                                              List<Map<String, Object>> intervals) throws Exception {
         Long uid = userService.getUserEntityByUsername(username).getId();
-        Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-        var act = garminActivityRepository.findById(gid)
-                .orElseThrow(() -> new IllegalArgumentException("Activity not found: " + activityId));
-        if (!act.getUserId().equals(uid)) {
-            throw new IllegalArgumentException("Activity does not belong to user");
-        }
+        Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
+        var act = garminActivityLookup.requireOwned(uid, activityId);
         com.fasterxml.jackson.databind.node.ObjectNode normalized = null;
         var srow = garminActivityStreamsRepository.findByActivityId(gid).orElse(null);
         if (srow != null && srow.getStreamsJson() != null) {
@@ -174,8 +172,8 @@ public class IntervalsIntervalService {
                     .avgWatts(avgRange(watts, s, e))
                     .maxWatts(maxRange(watts, s, e))
                     .avgHr(avgRange(hr, s, e))
-                    .startHr(hrAt(hr, s))
-                    .endHr(hrAt(hr, e - 1))
+                    .startHr(StreamWindows.positiveSampleAt(hr, s))
+                    .endHr(StreamWindows.positiveSampleAt(hr, e - 1))
                     .hrr(hrrAt(hr, e, time))
                     .avgSpeed(avgRange(speed, s, e))
                     .avgCadence(avgRange(cad, s, e))
@@ -236,25 +234,15 @@ public class IntervalsIntervalService {
     }
 
     /** HR at a stream index — scans outward when the sample itself is 0/null. */
-    private Integer hrAt(com.fasterxml.jackson.databind.node.ArrayNode a, int idx) {
-        if (a == null || a.isEmpty()) return null;
-        int i = Math.max(0, Math.min(idx, a.size() - 1));
-        for (int d = 0; d < 30; d++) {
-            if (i - d >= 0) { double v = a.get(i - d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-            if (d > 0 && i + d < a.size()) { double v = a.get(i + d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-        }
-        return null;
-    }
-
     /** HR recovery: HR at interval end minus HR ~120s later. */
     private Double hrrAt(com.fasterxml.jackson.databind.node.ArrayNode hr,
                          int endIdx, com.fasterxml.jackson.databind.node.ArrayNode time) {
-        Integer endHr = hrAt(hr, endIdx);
+        Integer endHr = StreamWindows.positiveSampleAt(hr, endIdx);
         if (endHr == null || time == null || endIdx >= time.size()) return null;
         double target = time.get(endIdx).asDouble(0) + 120.0;
         for (int i = endIdx; i < time.size() && i < endIdx + 600; i++) {
             if (time.get(i).asDouble(0) >= target) {
-                Integer post = hrAt(hr, i);
+                Integer post = StreamWindows.positiveSampleAt(hr, i);
                 return post != null ? (double) (endHr - post) : null;
             }
         }
@@ -361,7 +349,7 @@ public class IntervalsIntervalService {
         JsonNode streams = null;
         if (activityId != null && activityId.startsWith("garmin_")) {
             try {
-                Long gid = Long.parseLong(activityId.substring("garmin_".length()));
+                Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
                 var srow = garminActivityStreamsRepository.findByActivityId(gid).orElse(null);
                 if (srow != null && srow.getStreamsJson() != null) {
                     streams = objectMapper.readTree(srow.getStreamsJson());

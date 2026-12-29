@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import com.sgen.util.StreamWindows;
 
 /**
  * Maps Garmin Activity API push items to garmin_activities (+streams+intervals).
@@ -252,8 +253,8 @@ public class GarminActivityMapper {
                     .type("LAP")
                     .avgWatts(avgInRange(watts, startIdx, endIdx))
                     .avgHr(avgInRange(hr, startIdx, endIdx))
-                    .startHr(hrAt(hr, startIdx))
-                    .endHr(hrAt(hr, endIdx - 1))
+                    .startHr(StreamWindows.positiveSampleAt(hr, startIdx))
+                    .endHr(StreamWindows.positiveSampleAt(hr, endIdx - 1))
                     .build());
         }
     }
@@ -269,16 +270,6 @@ public class GarminActivityMapper {
     }
 
     /** HR at a stream index — scans outward when the sample itself is 0. */
-    private Integer hrAt(ArrayNode a, int idx) {
-        if (a == null || a.isEmpty()) return null;
-        int i = Math.max(0, Math.min(idx, a.size() - 1));
-        for (int d = 0; d < 30; d++) {
-            if (i - d >= 0) { double v = a.get(i - d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-            if (d > 0 && i + d < a.size()) { double v = a.get(i + d).asDouble(0); if (v > 0) return (int) Math.round(v); }
-        }
-        return null;
-    }
-
     private Double avgInRange(ArrayNode arr, int from, int to) {
         if (arr == null) return null;
         double sum = 0; int n = 0;

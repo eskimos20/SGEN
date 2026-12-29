@@ -105,7 +105,7 @@ public class StatisticsController {
             @PathVariable String activityId) {
         if (activityId != null && activityId.startsWith("garmin_")) {
             Long uid = userService.getUserEntityByUsername(authentication.getName()).getId();
-            Long gid = Long.parseLong(activityId.substring(7));
+            Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
             return ResponseEntity.ok(garminActivityViewService.getDetails(uid, gid));
         }
         return ResponseEntity.ok(intervalsService.getActivityDetails(authentication.getName(), activityId));

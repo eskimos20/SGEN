@@ -30,6 +30,7 @@ import java.util.Map;
 @Slf4j
 public class IntervalsActivityOpsService {
 
+    private final com.sgen.service.garmin.GarminActivityLookup garminActivityLookup;
     private final UserService userService;
     private final IntervalsClientFactory clientFactory;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
@@ -131,12 +132,8 @@ public class IntervalsActivityOpsService {
      */
     private void deleteLocalGarminActivity(String username, String activityId) {
         Long uid = userService.getUserEntityByUsername(username).getId();
-        Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-        var act = garminActivityRepository.findById(gid)
-                .orElseThrow(() -> new RuntimeException("Garmin activity not found: " + activityId));
-        if (!act.getUserId().equals(uid)) {
-            throw new RuntimeException("Activity does not belong to user");
-        }
+        Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
+        var act = garminActivityLookup.requireOwned(uid, activityId);
         java.time.LocalDate day = act.getStartDateLocal() != null
                 ? act.getStartDateLocal().toLocalDate() : null;
         garminActivityIntervalRepository.deleteByActivityId(gid);
@@ -255,12 +252,8 @@ public class IntervalsActivityOpsService {
         // Identity via the user record — Garmin-only users may have removed
         // their Intervals credentials, so no Intervals context is needed here.
         Long uid = userService.getUserEntityByUsername(username).getId();
-        Long gid = Long.parseLong(activityId.substring("garmin_".length()));
-        com.sgen.entity.GarminActivity act = garminActivityRepository.findById(gid)
-                .orElseThrow(() -> new RuntimeException("Garmin activity not found: " + activityId));
-        if (!act.getUserId().equals(uid)) {
-            throw new RuntimeException("Activity does not belong to user");
-        }
+        Long gid = com.sgen.service.garmin.GarminActivityLookup.garminIdOf(activityId);
+        com.sgen.entity.GarminActivity act = garminActivityLookup.requireOwned(uid, activityId);
         if (updates.containsKey("name")) {
             act.setName((String) updates.get("name"));
             act.setNameOverridden(true);
