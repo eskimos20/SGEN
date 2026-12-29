@@ -27,7 +27,7 @@ import java.util.stream.Stream;
 public class WorkoutLibraryService {
 
     private final ObjectMapper objectMapper;
-    private final ZwoParser zwoParser;
+    private final WorkoutFileScanner workoutFileScanner;
 
     @Value("${workout.library.path:./workout-library}")
     private String workoutLibraryPath;
@@ -67,7 +67,7 @@ public class WorkoutLibraryService {
                                           int minDurationParam, double progressionScale, String activityType) {
         if (!libraryLoaded) loadWorkoutLibrary();
 
-        String normalizedCategory = normalizeCategory(category);
+        String normalizedCategory = WorkoutFiltering.normalizeCategory(category);
         List<WorkoutTemplate> categoryWorkouts = workoutLibrary.get(normalizedCategory);
         if (categoryWorkouts == null || categoryWorkouts.isEmpty()) return null;
 
@@ -150,7 +150,7 @@ public class WorkoutLibraryService {
             if (categoryWorkouts == null || categoryWorkouts.isEmpty()) continue;
 
             for (WorkoutTemplate w : categoryWorkouts) {
-                if (!matchesFilters(w, minTss, maxTss, sportType, minDuration, maxDuration)) continue;
+                if (!WorkoutFiltering.matchesFilters(w, minTss, maxTss, sportType, minDuration, maxDuration)) continue;
 
                 Map<String, Object> info = new HashMap<>();
                 // Build filename from originalFileName
@@ -171,7 +171,7 @@ public class WorkoutLibraryService {
                 workouts.add(info);
             }
         }
-        sortWorkouts(workouts, sortBy, sortOrder);
+        WorkoutFiltering.sortWorkouts(workouts, sortBy, sortOrder);
         return workouts;
     }
 
@@ -182,70 +182,12 @@ public class WorkoutLibraryService {
         Path path = Paths.get(workoutLibraryPath);
         if (!Files.exists(path)) { log.warn("Workout library path does not exist: {}", workoutLibraryPath); libraryLoaded = true; return; }
 
-        try (Stream<Path> categories = Files.list(path)) {
-            for (Path categoryDir : categories.filter(Files::isDirectory).sorted().collect(Collectors.toList())) {
-                String categoryName = categoryDir.getFileName().toString();
-                List<WorkoutTemplate> workouts = new ArrayList<>();
-                try (Stream<Path> files = Files.list(categoryDir)) {
-                    for (Path file : files.filter(p -> p.toString().toLowerCase().endsWith(".zwo"))
-                            .collect(Collectors.toList())) {
-                        try {
-                            WorkoutTemplate w = zwoParser.parse(file, categoryName);
-                            if (w != null) workouts.add(w);
-                        } catch (Exception e) {
-                            log.debug("Failed to parse {}: {}", file.getFileName(), e.getMessage());
-                        }
-                    }
-                }
-                if (!workouts.isEmpty()) {
-                    workoutLibrary.put(categoryName, workouts);
-                    total += workouts.size();
-                    log.info("Loaded {} workouts for category: {}", workouts.size(), categoryName);
-                }
-            }
-        } catch (Exception e) {
-            log.error("Failed to load workout library: {}", e.getMessage(), e);
-        }
+        workoutFileScanner.scanInto(path, workoutLibrary, null);
+        total = workoutLibrary.values().stream().mapToInt(List::size).sum();
+
         libraryLoaded = true;
         log.info("Workout library loaded: {} workouts in {}ms", total, System.currentTimeMillis() - start);
     }
-
-    private boolean matchesFilters(WorkoutTemplate w, Integer minTss, Integer maxTss,
-                                   String sportType, Integer minDuration, Integer maxDuration) {
-        int tss = w.getEstimatedTSS(), duration = w.getDurationMinutes();
-        boolean tssMatch = (minTss == null || maxTss == null) || (tss >= minTss && tss <= maxTss);
-        boolean durMatch = (minDuration == null || maxDuration == null) || (duration >= minDuration && duration <= maxDuration);
-        if (!tssMatch || !durMatch) return false;
-        if (sportType != null && !sportType.isEmpty() && !"both".equalsIgnoreCase(sportType)) {
-            String zwoSportType = sportType.equalsIgnoreCase("Ride") ? "bike"
-                    : sportType.equalsIgnoreCase("Run") ? "run" : sportType.toLowerCase();
-            return zwoSportType.equalsIgnoreCase(w.getSportType());
-        }
-        return true;
-    }
-
-    private void sortWorkouts(List<Map<String, Object>> workouts, String sortBy, String sortOrder) {
-        if (workouts == null || workouts.isEmpty() || sortBy == null || sortBy.isEmpty()) return;
-        workouts.sort((a, b) -> {
-            String key = sortBy.toLowerCase().equals("category") ? "category"
-                    : sortBy.toLowerCase().equals("tss") ? "tss" : "duration";
-            Object av = a.get(key), bv = b.get(key);
-            if (av == null && bv == null) return 0;
-            if (av == null) return sortOrder.equalsIgnoreCase("asc") ? 1 : -1;
-            if (bv == null) return sortOrder.equalsIgnoreCase("asc") ? -1 : 1;
-            int cmp = av instanceof String ? ((String) av).compareToIgnoreCase((String) bv)
-                    : Double.compare(((Number) av).doubleValue(), ((Number) bv).doubleValue());
-            return sortOrder.equalsIgnoreCase("desc") ? -cmp : cmp;
-        });
-    }
-
-    private String normalizeCategory(String category) {
-        return Map.of("VO2Max", "VO2Max", "VO2max", "VO2Max", "Threshold", "Threshold",
-                "Endurance", "Endurance", "SweetSpot", "SweetSpot", "Sweet Spot", "SweetSpot",
-                "Sweetspot", "SweetSpot", "Tempo", "Tempo", "Anaerobic", "Anaerobic", "Sprint", "Sprint")
-                .getOrDefault(category, category);
-    }
-
     public String getZwoContent(String zwoFilePath, String sportType) throws Exception {
         if (zwoFilePath == null || zwoFilePath.isEmpty()) {
             throw new IllegalArgumentException("ZWO file path is required");

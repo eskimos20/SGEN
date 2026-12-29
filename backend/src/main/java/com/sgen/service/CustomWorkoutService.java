@@ -29,7 +29,7 @@ import java.util.stream.Stream;
 public class CustomWorkoutService {
 
     private final ObjectMapper objectMapper;
-    private final ZwoParser zwoParser;
+    private final WorkoutFileScanner workoutFileScanner;
     private final WorkoutShareRepository workoutShareRepository;
     private final DatabaseSettingsService databaseSettingsService;
 
@@ -140,71 +140,44 @@ public class CustomWorkoutService {
     }
 
     private Map<String, List<WorkoutTemplate>> getOrLoadUserCache(String username) {
-        // If already loaded, return from cache
         if (userCacheLoaded.contains(username)) {
             return customWorkoutCache.getOrDefault(username, new HashMap<>());
         }
-        
-        // Load from disk
+
         Map<String, List<WorkoutTemplate>> userCache = new HashMap<>();
         Path basePath = Paths.get(CUSTOM_LIBRARY_BASE + username);
-        
-        if (!Files.exists(basePath)) {
-            userCacheLoaded.add(username);
-            customWorkoutCache.put(username, userCache);
-            return userCache;
-        }
-        
-        try (Stream<Path> categories = Files.list(basePath)) {
-            for (Path categoryDir : categories.filter(Files::isDirectory).collect(Collectors.toList())) {
-                String categoryName = categoryDir.getFileName().toString();
-                List<WorkoutTemplate> workouts = new ArrayList<>();
-                
-                try (Stream<Path> files = Files.list(categoryDir)) {
-                    for (Path file : files.filter(p -> p.toString().toLowerCase().endsWith(".zwo"))
-                            .collect(Collectors.toList())) {
-                        try {
-                            WorkoutTemplate w = zwoParser.parse(file, categoryName);
-                            if (w != null) {
-                                Path jsonFile = file.getParent().resolve(w.getOriginalFileName() + ".json");
-                                if (Files.exists(jsonFile)) {
-                                    try {
-                                        Map<String, Object> meta = objectMapper.readValue(Files.readString(jsonFile), Map.class);
-                                        if (meta.containsKey("shortDescription")) {
-                                            w.setShortDescription((String) meta.get("shortDescription"));
-                                        }
-                                        if (meta.containsKey("duration")) {
-                                            int minutes = ((Number) meta.get("duration")).intValue();
-                                            w.setDurationMinutes(minutes);
-                                            w.setDurationSeconds(minutes * 60);
-                                        }
-                                        if (meta.containsKey("workout_doc") && meta.get("workout_doc") != null) {
-                                            w.setWorkoutDoc(objectMapper.valueToTree(meta.get("workout_doc")));
-                                        }
-                                    } catch (Exception metaEx) {
-                                        log.debug("Failed to load metadata for {}: {}", file.getFileName(), metaEx.getMessage());
-                                    }
-                                }
-                                workouts.add(w);
-                            }
-                        } catch (Exception e) {
-                            log.debug("Failed to parse {}: {}", file.getFileName(), e.getMessage());
+
+        if (Files.exists(basePath)) {
+            workoutFileScanner.scanInto(basePath, userCache, (file, w) -> {
+                // The .json sidecar carries the metadata the .zwo cannot
+                // express — descriptions, duration overrides, workout_doc.
+                try {
+                    Path jsonFile = file.getParent().resolve(w.getOriginalFileName() + ".json");
+                    if (Files.exists(jsonFile)) {
+                        Map<String, Object> meta = objectMapper.readValue(Files.readString(jsonFile),
+                                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                        if (meta.containsKey("shortDescription")) {
+                            w.setShortDescription((String) meta.get("shortDescription"));
+                        }
+                        if (meta.containsKey("duration")) {
+                            int minutes = ((Number) meta.get("duration")).intValue();
+                            w.setDurationMinutes(minutes);
+                            w.setDurationSeconds(minutes * 60);
+                        }
+                        if (meta.containsKey("workout_doc") && meta.get("workout_doc") != null) {
+                            w.setWorkoutDoc(objectMapper.valueToTree(meta.get("workout_doc")));
                         }
                     }
+                } catch (Exception metaEx) {
+                    log.debug("Failed to load metadata for {}: {}", file.getFileName(), metaEx.getMessage());
                 }
-                
-                if (!workouts.isEmpty()) {
-                    userCache.put(categoryName, workouts);
-                }
-            }
-        } catch (Exception e) {
-            log.error("Failed to load custom workouts for user {}: {}", username, e.getMessage());
+            });
         }
-        
+
         userCacheLoaded.add(username);
         customWorkoutCache.put(username, userCache);
         log.debug("Loaded {} categories of custom workouts for user {}", userCache.size(), username);
-        
+
         return userCache;
     }
 
@@ -224,14 +197,14 @@ public class CustomWorkoutService {
             if (categoryWorkouts == null) continue;
             
             for (WorkoutTemplate w : categoryWorkouts) {
-                if (!matchesFilters(w, minTss, maxTss, sportType, minDuration, maxDuration)) continue;
+                if (!WorkoutFiltering.matchesFilters(w, minTss, maxTss, sportType, minDuration, maxDuration)) continue;
                 
                 // Reconstruct file path for zwoContent
                 Path filePath = Paths.get(CUSTOM_LIBRARY_BASE + username, categoryName, w.getOriginalFileName() + ".zwo");
                 workouts.add(buildWorkoutInfo(filePath, w, categoryName));
             }
         }
-        sortWorkouts(workouts, sortBy, sortOrder);
+        WorkoutFiltering.sortWorkouts(workouts, sortBy, sortOrder);
         return workouts;
     }
 
@@ -260,7 +233,7 @@ public class CustomWorkoutService {
     public ObjectNode selectCustomWorkoutByTSS(String username, String category, String date, int maxDuration,
                                                   int minDurationParam, double progressionScale, String activityType) {
         try {
-            String normalizedCategory = normalizeCategory(category);
+            String normalizedCategory = WorkoutFiltering.normalizeCategory(category);
             
             // Use cached data instead of reading from disk
             Map<String, List<WorkoutTemplate>> userCache = getOrLoadUserCache(username);
@@ -338,14 +311,6 @@ public class CustomWorkoutService {
             return null;
         }
     }
-
-    private String normalizeCategory(String category) {
-        return java.util.Map.of("VO2Max", "VO2Max", "VO2max", "VO2Max", "Threshold", "Threshold",
-                "Endurance", "Endurance", "SweetSpot", "SweetSpot", "Sweet Spot", "SweetSpot",
-                "Sweetspot", "SweetSpot", "Tempo", "Tempo", "Anaerobic", "Anaerobic", "Sprint", "Sprint")
-                .getOrDefault(category, category);
-    }
-
     public boolean deleteCustomWorkout(String username, String filename) throws Exception {
         Path basePath = Paths.get(CUSTOM_LIBRARY_BASE + username);
         if (!Files.exists(basePath)) return false;
@@ -383,22 +348,6 @@ public class CustomWorkoutService {
         log.warn("Custom workout not found for deletion: {}", filename);
         return false;
     }
-
-    private boolean matchesFilters(WorkoutTemplate w, Integer minTss, Integer maxTss,
-                                   String sportType, Integer minDuration, Integer maxDuration) {
-        int tss = w.getEstimatedTSS();
-        int duration = w.getDurationMinutes();
-        boolean tssMatch = (minTss == null || maxTss == null) || (tss >= minTss && tss <= maxTss);
-        boolean durMatch = (minDuration == null || maxDuration == null) || (duration >= minDuration && duration <= maxDuration);
-        if (!tssMatch || !durMatch) return false;
-        if (sportType != null && !sportType.isEmpty()) {
-            String zwoSportType = sportType.equalsIgnoreCase("Ride") ? "bike"
-                    : sportType.equalsIgnoreCase("Run") ? "run" : sportType.toLowerCase();
-            return zwoSportType.equalsIgnoreCase(w.getSportType());
-        }
-        return true;
-    }
-
     private Map<String, Object> buildWorkoutInfo(Path file, WorkoutTemplate w, String categoryName) {
         Map<String, Object> info = new HashMap<>();
         info.put("filename", file.getFileName().toString());
@@ -414,23 +363,6 @@ public class CustomWorkoutService {
         info.put("shortDescription", w.getShortDescription());
         return info;
     }
-
-    private void sortWorkouts(List<Map<String, Object>> workouts, String sortBy, String sortOrder) {
-        if (workouts == null || workouts.isEmpty() || sortBy == null || sortBy.isEmpty()) return;
-        workouts.sort((a, b) -> {
-            Object av = a.get(sortBy.toLowerCase().equals("category") ? "category"
-                    : sortBy.toLowerCase().equals("tss") ? "tss" : "duration");
-            Object bv = b.get(sortBy.toLowerCase().equals("category") ? "category"
-                    : sortBy.toLowerCase().equals("tss") ? "tss" : "duration");
-            if (av == null && bv == null) return 0;
-            if (av == null) return sortOrder.equalsIgnoreCase("asc") ? 1 : -1;
-            if (bv == null) return sortOrder.equalsIgnoreCase("asc") ? -1 : 1;
-            int cmp = av instanceof String ? ((String) av).compareToIgnoreCase((String) bv)
-                    : Double.compare(((Number) av).doubleValue(), ((Number) bv).doubleValue());
-            return sortOrder.equalsIgnoreCase("desc") ? -cmp : cmp;
-        });
-    }
-
     public String getZwoContent(String username, String zwoFilePath) throws Exception {
         if (zwoFilePath == null || zwoFilePath.isEmpty()) {
             throw new IllegalArgumentException("ZWO file path is required");

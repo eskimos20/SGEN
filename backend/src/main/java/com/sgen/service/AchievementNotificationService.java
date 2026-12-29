@@ -261,18 +261,7 @@ public class AchievementNotificationService {
         achievementRepository.save(achievement);
         
         // Update FTP/LTHR in user's sport settings
-        if (achievement.getAchievementType().equals("FTP_UP") && achievement.getNewFtpValue() != null) {
-            if (Boolean.TRUE.equals(achievement.getIndoor())) {
-                athleteService.updateSportSettingsIndoorFtp(username, achievement.getSportType(),
-                        achievement.getNewFtpValue());
-            } else {
-                athleteService.updateSportSettingsFtp(username, achievement.getSportType(),
-                        achievement.getNewFtpValue());
-            }
-        } else if (achievement.getAchievementType().equals("LTHR_UP") && achievement.getNewLthrValue() != null) {
-            athleteService.updateSportSettingsLthr(username, achievement.getSportType(),
-                    achievement.getNewLthrValue());
-        }
+        applySportSettingsUpdate(username, achievement.getAchievementType(), achievement);
         
         log.info("Accepted achievement {} for user {}", achievementId, username);
     }
@@ -310,47 +299,15 @@ public class AchievementNotificationService {
                                             Boolean indoor) {
         User user = userService.getUserEntityByUsername(username);
 
-        UserAchievement achievement = achievementRepository
-                .findByUserAndActivityIdAndAchievementType(user, activityId, achievementType)
-                .orElseGet(() -> {
-                    UserAchievement.UserAchievementBuilder b = UserAchievement.builder()
-                            .user(user)
-                            .achievementId(achievementType.toLowerCase())
-                            .activityId(activityId)
-                            .activityName(activityName != null ? activityName : activityId)
-                            .sportType(sportType != null ? sportType : "Ride")
-                            .achievementDate(achievementDate != null ? achievementDate : LocalDate.now())
-                            .achievementType(achievementType)
-                            .newFtpValue(newFtpValue)
-                            .oldFtpValue(oldFtpValue)
-                            .effortWatts(effortWatts)
-                            .effortSeconds(effortSeconds)
-                            .newLthrValue(newLthrValue)
-                            .oldLthrValue(oldLthrValue)
-                            .indoor(indoor)
-                            .status(UserAchievement.AchievementStatus.PENDING);
-                    return achievementRepository.save(b.build());
-                });
+        UserAchievement achievement = findOrCreateAchievement(user, activityId, achievementType,
+                newFtpValue, oldFtpValue, effortWatts, effortSeconds, newLthrValue, oldLthrValue,
+                activityName, sportType, achievementDate, indoor);
 
-        if (achievement.getStatus() != UserAchievement.AchievementStatus.PENDING) {
-            achievement.setStatus(UserAchievement.AchievementStatus.PENDING);
-        }
         achievement.setStatus(UserAchievement.AchievementStatus.ACCEPTED);
         achievement.setRespondedAt(LocalDateTime.now());
         achievementRepository.save(achievement);
 
-        if (achievementType.equals("FTP_UP") && achievement.getNewFtpValue() != null) {
-            if (Boolean.TRUE.equals(achievement.getIndoor())) {
-                athleteService.updateSportSettingsIndoorFtp(username, achievement.getSportType(),
-                        achievement.getNewFtpValue());
-            } else {
-                athleteService.updateSportSettingsFtp(username, achievement.getSportType(),
-                        achievement.getNewFtpValue());
-            }
-        } else if (achievementType.equals("LTHR_UP") && achievement.getNewLthrValue() != null) {
-            athleteService.updateSportSettingsLthr(username, achievement.getSportType(),
-                    achievement.getNewLthrValue());
-        }
+        applySportSettingsUpdate(username, achievementType, achievement);
 
         log.info("Accepted achievement by activity {}/{} for user {}", activityId, achievementType, username);
     }
@@ -367,27 +324,9 @@ public class AchievementNotificationService {
                                              Boolean indoor) {
         User user = userService.getUserEntityByUsername(username);
 
-        UserAchievement achievement = achievementRepository
-                .findByUserAndActivityIdAndAchievementType(user, activityId, achievementType)
-                .orElseGet(() -> {
-                    UserAchievement.UserAchievementBuilder b = UserAchievement.builder()
-                            .user(user)
-                            .achievementId(achievementType.toLowerCase())
-                            .activityId(activityId)
-                            .activityName(activityName != null ? activityName : activityId)
-                            .sportType(sportType != null ? sportType : "Ride")
-                            .achievementDate(achievementDate != null ? achievementDate : LocalDate.now())
-                            .achievementType(achievementType)
-                            .newFtpValue(newFtpValue)
-                            .oldFtpValue(oldFtpValue)
-                            .effortWatts(effortWatts)
-                            .effortSeconds(effortSeconds)
-                            .newLthrValue(newLthrValue)
-                            .oldLthrValue(oldLthrValue)
-                            .indoor(indoor)
-                            .status(UserAchievement.AchievementStatus.PENDING);
-                    return achievementRepository.save(b.build());
-                });
+        UserAchievement achievement = findOrCreateAchievement(user, activityId, achievementType,
+                newFtpValue, oldFtpValue, effortWatts, effortSeconds, newLthrValue, oldLthrValue,
+                activityName, sportType, achievementDate, indoor);
 
         achievement.setStatus(UserAchievement.AchievementStatus.DISMISSED);
         achievement.setRespondedAt(LocalDateTime.now());
@@ -501,4 +440,53 @@ public class AchievementNotificationService {
         }
     }
     
+
+    /** FTP/LTHR sport-settings write for an accepted achievement — the
+     *  indoor flag decides whether indoor_ftp or ftp is updated. */
+    private void applySportSettingsUpdate(String username, String achievementType, UserAchievement achievement) {
+        if (achievementType.equals("FTP_UP") && achievement.getNewFtpValue() != null) {
+            if (Boolean.TRUE.equals(achievement.getIndoor())) {
+                athleteService.updateSportSettingsIndoorFtp(username, achievement.getSportType(),
+                        achievement.getNewFtpValue());
+            } else {
+                athleteService.updateSportSettingsFtp(username, achievement.getSportType(),
+                        achievement.getNewFtpValue());
+            }
+        } else if (achievementType.equals("LTHR_UP") && achievement.getNewLthrValue() != null) {
+            athleteService.updateSportSettingsLthr(username, achievement.getSportType(),
+                    achievement.getNewLthrValue());
+        }
+    }
+
+    /** Look up the achievement row or persist a PENDING one from the
+     *  caller-supplied values — shared by the by-activity accept/dismiss
+     *  endpoints, which must work whether or not detection already ran. */
+    private UserAchievement findOrCreateAchievement(User user, String activityId, String achievementType,
+                                                    Integer newFtpValue, Integer oldFtpValue,
+                                                    Integer effortWatts, Integer effortSeconds,
+                                                    Integer newLthrValue, Integer oldLthrValue,
+                                                    String activityName, String sportType, LocalDate achievementDate,
+                                                    Boolean indoor) {
+        return achievementRepository
+                .findByUserAndActivityIdAndAchievementType(user, activityId, achievementType)
+                .orElseGet(() -> {
+                    UserAchievement.UserAchievementBuilder b = UserAchievement.builder()
+                            .user(user)
+                            .achievementId(achievementType.toLowerCase())
+                            .activityId(activityId)
+                            .activityName(activityName != null ? activityName : activityId)
+                            .sportType(sportType != null ? sportType : "Ride")
+                            .achievementDate(achievementDate != null ? achievementDate : LocalDate.now())
+                            .achievementType(achievementType)
+                            .newFtpValue(newFtpValue)
+                            .oldFtpValue(oldFtpValue)
+                            .effortWatts(effortWatts)
+                            .effortSeconds(effortSeconds)
+                            .newLthrValue(newLthrValue)
+                            .oldLthrValue(oldLthrValue)
+                            .indoor(indoor)
+                            .status(UserAchievement.AchievementStatus.PENDING);
+                    return achievementRepository.save(b.build());
+                });
+    }
 }
