@@ -2,8 +2,10 @@ import { useEffect } from 'react';
 
 /**
  * Prevent pull-to-refresh and overscroll chaining while a modal is open:
- * touch moves past the scroll container's edges are cancelled and body
- * scroll is locked. `active` is typically "a modal is open".
+ * touch moves past the scroll container's edges are cancelled. `active` is
+ * typically "a modal is open". Body scroll locking is useLockBodyScroll's
+ * job — touching it here as well double-restores body overflow, since the
+ * two cleanups capture and reapply each other's transient state.
  */
 export function usePreventOverscroll(active, contentRef) {
   useEffect(() => {
@@ -32,13 +34,9 @@ export function usePreventOverscroll(active, contentRef) {
     document.addEventListener('touchstart', handleTouchStart, { passive: true });
     document.addEventListener('touchmove', handleTouchMove, { passive: false });
 
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
     return () => {
       document.removeEventListener('touchstart', handleTouchStart);
       document.removeEventListener('touchmove', handleTouchMove);
-      document.body.style.overflow = originalOverflow;
     };
   }, [active, contentRef]);
 }
