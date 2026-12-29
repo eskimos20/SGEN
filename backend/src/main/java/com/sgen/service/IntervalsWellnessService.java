@@ -54,7 +54,11 @@ public class IntervalsWellnessService {
         var user = userService.getUserEntityByUsername(username);
         boolean garminConnected = garminClientFactory.isConnected(user.getId());
         ApiContext ctx = null;
-        try { ctx = clientFactory.buildContext(userService, username); } catch (Exception ignored) {}
+        try {
+            ctx = clientFactory.buildContext(userService, username);
+        } catch (Exception e) {
+            log.debug("No Intervals context for {}: {}", username, e.getMessage());
+        }
         if (ctx == null) {
             // No Intervals creds: Garmin-connected users can still edit —
             // the mirror is the wellness master for them anyway.

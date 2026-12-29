@@ -1,3 +1,5 @@
+import { WORK_PCT_FTP } from './workThreshold.js';
+
 export function availablePlans(activity, events) {
   const pairedId = activity.paired_event_id;
   const plans = events.filter(e => e.workout_doc?.steps?.length && e.id != null);
@@ -12,8 +14,7 @@ export function availablePlans(activity, events) {
     !e.paired_activity_id && sport(e.type) === sport(activity.type));
 }
 
-// Same WORK threshold as Workout Mode's SessionRecorder.
-const WORK_PCT = 76;
+
 
 function isWork(step) {
   const role = String(step.intensity || step.type || '').toLowerCase();
@@ -23,7 +24,7 @@ function isWork(step) {
   if (!target) return true;
   const pct = target.value != null ? Number(target.value)
     : (Number(target.start) + Number(target.end)) / 2;
-  return !Number.isFinite(pct) || pct >= WORK_PCT;
+  return !Number.isFinite(pct) || pct >= WORK_PCT_FTP;
 }
 
 function flattenSteps(steps) {

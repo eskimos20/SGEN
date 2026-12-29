@@ -226,7 +226,9 @@ public class IntervalsEventService {
                 try {
                     var payload = objectMapper.readTree(row.getPayloadJson());
                     upstreamId = upstreamIdFor(payload, eventId);
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.debug("Event {} payload unparsable, upstream copy unknown: {}", eventId, e.getMessage());
+                }
             }
             intervalsEventRepository.deleteByUserIdAndEventId(
                     user.getId(), String.valueOf(eventId));
@@ -374,7 +376,9 @@ public class IntervalsEventService {
             try {
                 int v = Integer.parseInt(row.getEventId());
                 if (v < min) min = v;
-            } catch (Exception ignored) {}
+            } catch (NumberFormatException e) {
+                // Non-numeric ids are upstream ids — never local negatives.
+            }
         }
         for (var push : garminWorkoutPushRepository.findByUserId(user.getId())) {
             Integer v = push.getIntervalsEventId();

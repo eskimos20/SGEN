@@ -200,7 +200,10 @@ public class WorkoutShareService {
         if (duration == null && meta != null && meta.get("duration") instanceof String) {
             try {
                 duration = Integer.parseInt((String) meta.get("duration"));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException e) {
+                log.debug("Workout metadata duration '{}' not numeric, ignoring",
+                        meta.get("duration"));
+            }
         }
 
         String startDate = scheduledDate != null && scheduledDate.contains("T") ? scheduledDate : scheduledDate + "T00:00:00";

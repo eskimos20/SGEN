@@ -601,7 +601,10 @@ public class IntervalsMirrorService {
                 String source = null;
                 try {
                     source = objectMapper.readTree(row.getPayloadJson()).path("source").asText(null);
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.debug("Mirror activity {} payload unparsable, skipping prune: {}",
+                            row.getActivityId(), e.getMessage());
+                }
                 if (source == null || PROTECTED_SOURCES.contains(source)) continue;
                 activityRepository.deleteByUserIdAndActivityId(userId, row.getActivityId());
                 streamsRepository.deleteByUserIdAndActivityId(userId, row.getActivityId());
@@ -686,7 +689,10 @@ public class IntervalsMirrorService {
                 long upstreamId = objectMapper.readTree(row.getPayloadJson())
                         .path("sgen_intervals_id").asLong(Long.MIN_VALUE);
                 if (upstreamId != Long.MIN_VALUE) map.put(upstreamId, row);
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                log.debug("Event {} payload unparsable, skipping upstream link: {}",
+                        row.getEventId(), e.getMessage());
+            }
         }
         return map;
     }
@@ -747,7 +753,9 @@ public class IntervalsMirrorService {
     private boolean isLocalEvent(IntervalsEvent row) {
         try {
             if (Integer.parseInt(row.getEventId()) < 0) return true;
-        } catch (Exception ignored) {}
+        } catch (NumberFormatException e) {
+            // Non-numeric ids are upstream ids, not local — fall through.
+        }
         try {
             return objectMapper.readTree(row.getPayloadJson()).path("sgen_local").asBoolean(false);
         } catch (Exception e) {

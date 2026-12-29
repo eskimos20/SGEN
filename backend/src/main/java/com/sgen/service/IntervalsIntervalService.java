@@ -50,7 +50,9 @@ public class IntervalsIntervalService {
                 try {
                     log.debug("SOURCE=DB user {} best-efforts served from local mirror: {}", username, activityId);
                     return objectMapper.readTree(cached);
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.debug("Cached best-efforts for {} unparsable: {}", activityId, e.getMessage());
+                }
             }
             // Never pull activity data from Intervals for Garmin-connected users.
             return null;
@@ -351,7 +353,8 @@ public class IntervalsIntervalService {
             } else if (garminConnected) {
                 String cached = intervalsMirrorService.findStreamsJson(uid, activityId);
                 if (cached != null) {
-                    try { streams = objectMapper.readTree(cached); } catch (Exception ignored) {}
+                    streams = com.sgen.util.JsonPayloads.readOrNull(
+                            objectMapper, cached, "activity streams");
                 }
             }
             if (streams == null) {

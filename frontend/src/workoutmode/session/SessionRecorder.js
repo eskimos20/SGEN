@@ -6,6 +6,8 @@
  * derive again: moving time, avg/normalized power, TSS vs indoor FTP.
  */
 
+import { WORK_PCT_FTP } from '../../utils/workThreshold';
+
 export class SessionRecorder {
   /**
    * @param {Object} meta { name, description, sportType: 'bike' }
@@ -100,7 +102,7 @@ export class SessionRecorder {
           startSec: s.startSec,
           endSec: s.endSec,
           label,
-          type: avgPct >= 76 ? 'WORK' : 'RECOVERY',
+          type: avgPct >= WORK_PCT_FTP ? 'WORK' : 'RECOVERY',
         };
       }),
       samples: this.samples,

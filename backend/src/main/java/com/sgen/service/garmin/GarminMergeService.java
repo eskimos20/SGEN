@@ -138,7 +138,9 @@ public class GarminMergeService {
                         return true;
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                log.debug("Duplicate probe failed for a mirror row, skipping: {}", e.getMessage());
+            }
         }
         return false;
     }

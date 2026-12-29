@@ -57,7 +57,11 @@ public class GarminWellnessMapper {
     private LocalDate extractDate(JsonNode item) {
         String calDate = item.path("calendarDate").asText(null);
         if (calDate != null && calDate.length() >= 10) {
-            try { return LocalDate.parse(calDate.substring(0, 10)); } catch (Exception ignored) {}
+            try {
+                return LocalDate.parse(calDate.substring(0, 10));
+            } catch (Exception e) {
+                log.debug("Wellness calendarDate '{}' unparsable, using timestamp fallback", calDate);
+            }
         }
         long ts = item.path("startTimeInSeconds").asLong(
                 item.path("measurementTimeInSeconds").asLong(0));

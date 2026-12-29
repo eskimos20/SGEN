@@ -107,7 +107,12 @@ public class WorkoutSessionService {
         // uploadActivity already does this, but the top-up path also
         // needs the streams so hydrate now while the id is known.
         if (garminClientFactory.isConnected(userId) && uploaded != null) {
-            try { mirrorService.saveActivity(userId, uploaded); } catch (Exception ignored) {}
+            try {
+                mirrorService.saveActivity(userId, uploaded);
+            } catch (Exception e) {
+                log.warn("Uploaded activity {} not persisted to mirror — backfill will heal it: {}",
+                        uploaded.path("id").asText("?"), e.getMessage());
+            }
             fitnessModelService.markForRecompute(userId);
         }
         return uploaded;

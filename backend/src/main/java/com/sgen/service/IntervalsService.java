@@ -81,8 +81,9 @@ public class IntervalsService {
         // (negative ids) stay editable/deletable.
         var events = objectMapper.createArrayNode();
         for (var r : intervalsEventRepository.findByUserId(uid)) {
-            try { events.add(objectMapper.readTree(r.getPayloadJson())); }
-            catch (Exception ignored) {}
+            com.fasterxml.jackson.databind.JsonNode parsed =
+                    com.sgen.util.JsonPayloads.readOrNull(objectMapper, r.getPayloadJson(), "event");
+            if (parsed != null) events.add(parsed);
         }
         allData.put("events", events);
         allData.put("wellness", garminMergeService.mergeWellness(uid, java.util.List.of()));
@@ -95,7 +96,9 @@ public class IntervalsService {
         try {
             String json = intervalsMirrorService.findAthleteJson(uid, kind);
             if (json != null) return objectMapper.readTree(json);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.debug("Mirrored {} doc unparsable, serving empty: {}", kind, e.getMessage());
+        }
         return objectMapper.createObjectNode();
     }
 
@@ -272,7 +275,10 @@ public class IntervalsService {
                                     double best5 = result != null ? result.best5minAvg : 0;
                                     activityAnalysisService.recordResult(ctx.user.getId(), username, actId,
                                             actName, actType, actDate, indoor, weightKg, best5);
-                                } catch (Exception ignored) {}
+                                } catch (Exception e) {
+                                    log.debug("FTP/VO2 analysis skipped for activity {}: {}",
+                                            entry.getKey(), e.getMessage());
+                                }
                             }
                         } catch (Exception e) {
                             log.error("Background FTP/VO2 analysis failed: {}", e.getMessage(), e);
@@ -313,7 +319,9 @@ public class IntervalsService {
                 try {
                     log.debug("SOURCE=DB user {} {} served from local mirror", username, label);
                     return objectMapper.readTree(cached);
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.debug("Cached {} unparsable, refetching: {}", label, e.getMessage());
+                }
             }
         }
         log.debug("SOURCE=INTERVALS user {} fetching {}", username, label);
@@ -329,7 +337,9 @@ public class IntervalsService {
                     try {
                         log.debug("SOURCE=DB user {} stale {} served from local mirror", username, label);
                         return objectMapper.readTree(cached);
-                    } catch (Exception ignored) {}
+                    } catch (Exception parseError) {
+                        log.debug("Stale {} unparsable: {}", label, parseError.getMessage());
+                    }
                 }
             }
             return null;

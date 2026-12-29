@@ -48,13 +48,15 @@ public class IntervalsAthleteService {
         if (garmin) {
             String cachedAthlete = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "athlete");
             if (cachedAthlete != null) {
-                try { profile.put("athlete", objectMapper.readTree(cachedAthlete)); }
-                catch (Exception ignored) {}
+                com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
+                        objectMapper, cachedAthlete, "athlete profile");
+                if (parsed != null) profile.put("athlete", parsed);
             }
             String cachedSettings = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "sport-settings");
             if (cachedSettings != null) {
-                try { profile.put("sportSettings", objectMapper.readTree(cachedSettings)); }
-                catch (Exception ignored) {}
+                com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
+                        objectMapper, cachedSettings, "sport settings");
+                if (parsed != null) profile.put("sportSettings", parsed);
             }
             if (profile.containsKey("athlete") && profile.containsKey("sportSettings")) {
                 embedSportSettings(profile);
@@ -168,7 +170,9 @@ public class IntervalsAthleteService {
                                 "/api/v1/athlete/{id}", ctx.user.getIntervalsAthleteId());
                         intervalsMirrorService.saveAthleteProfile(
                                 ctx.user.getId(), fresh, null);
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        log.debug("Athlete mirror refresh failed, keeping stale copy: {}", e.getMessage());
+                    }
                 }
             }
             if (filtered.containsKey("weight") || filtered.containsKey("height")) {
@@ -214,7 +218,9 @@ public class IntervalsAthleteService {
             String fresh = intervalsApi.getString(ctx.client,
                     "/api/v1/athlete/{id}/sport-settings", ctx.user.getIntervalsAthleteId());
             intervalsMirrorService.saveAthleteProfile(ctx.user.getId(), null, fresh);
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.debug("Sport-settings mirror refresh failed, keeping stale copy: {}", e.getMessage());
+        }
     }
 
     /**
@@ -411,7 +417,9 @@ public class IntervalsAthleteService {
         if (garminClientFactory.isConnected(ctx.user.getId())) {
             String cached = intervalsMirrorService.findAthleteJson(ctx.user.getId(), "sport-settings");
             if (cached != null) {
-                try { return objectMapper.readTree(cached); } catch (Exception ignored) {}
+                com.fasterxml.jackson.databind.JsonNode parsed = com.sgen.util.JsonPayloads.readOrNull(
+                        objectMapper, cached, "sport settings");
+                if (parsed != null) return parsed;
             }
         }
         try {

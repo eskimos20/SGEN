@@ -16,6 +16,22 @@ public final class JsonPayloads {
     private JsonPayloads() {}
 
     /**
+     * Parse stored/cached JSON, returning null when missing or unparsable.
+     * A parse failure means the stored copy is corrupt — unexpected enough
+     * to be worth a warn, but never worth failing the caller's fallback.
+     */
+    public static com.fasterxml.jackson.databind.JsonNode readOrNull(ObjectMapper objectMapper,
+                                                                     String json, String what) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            return objectMapper.readTree(json);
+        } catch (Exception e) {
+            log.warn("Stored {} JSON unparsable, treating as missing: {}", what, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * Parse every row's stored payload JSON into one ArrayNode. Rows whose
      * payload is missing or unparsable are skipped with a debug log.
      */

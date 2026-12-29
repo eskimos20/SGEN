@@ -134,7 +134,9 @@ public class FitnessModelService {
                 LocalDate d = LocalDate.parse(ds.substring(0, 10));
                 if (minD == null || d.isBefore(minD)) minD = d;
                 if (maxD == null || d.isAfter(maxD)) maxD = d;
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                log.debug("Unparsable activity date '{}', skipping: {}", ds, e.getMessage());
+            }
         }
         List<GarminActivity> localGarmin = minD != null
                 ? localRealActivities(userId,
@@ -237,7 +239,9 @@ public class FitnessModelService {
             try {
                 var p = objectMapper.readTree(w.getPayloadJson());
                 if (p.path("ctl").asDouble(0) > 0) { latest = p; break; }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                log.debug("Wellness payload parse failed, skipping row: {}", e.getMessage());
+            }
         }
         if (latest == null) return;
         LocalDate seedDate;
@@ -304,7 +308,10 @@ public class FitnessModelService {
                     total.merge(w.getWellnessDate(),
                             new double[]{p.path("ctlLoad").asDouble(0), p.path("atlLoad").asDouble(0)}, ADD);
                     covered.add(w.getWellnessDate());
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    log.debug("Wellness payload parse failed for {}, skipping: {}",
+                            w.getWellnessDate(), e.getMessage());
+                }
             }
             var local = garminActivityRepository
                     .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(

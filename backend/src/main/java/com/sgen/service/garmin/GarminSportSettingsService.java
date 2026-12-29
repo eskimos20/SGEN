@@ -6,12 +6,14 @@ import com.sgen.entity.LocalSportSettings;
 import com.sgen.repository.LocalSportSettingsRepository;
 import com.sgen.repository.UserRepository;
 import com.sgen.service.IntervalsAthleteService;
+import com.sgen.util.JsonPayloads;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Resolves FTP/LTHR for a user+sport. For Garmin-connected users the athlete
@@ -45,13 +47,13 @@ public class GarminSportSettingsService {
      * fallback, then local_sport_settings.
      */
     public Double ftpWatts(Long userId, String sportKey, String intervalsType) {
-        try {
-            JsonNode settings = sportSettings(userId);
+        JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
+        if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                Integer ftp = intervalsAthleteService.getFtpForSport(settings, t);
+                Integer ftp = bestEffort(() -> intervalsAthleteService.getFtpForSport(settings, t), "FTP");
                 if (ftp != null && ftp > 0) return ftp.doubleValue();
             }
-        } catch (Exception ignored) {}
+        }
         return localSportSettingsRepository.findByUserIdAndSportKey(userId, sportKeyOrDefault(sportKey))
                 .map(LocalSportSettings::getFtp).map(Integer::doubleValue).orElse(null);
     }
@@ -62,13 +64,13 @@ public class GarminSportSettingsService {
 
     /** LTHR — same lookup order as {@link #ftpWatts}. */
     public Integer lthr(Long userId, String sportKey, String intervalsType) {
-        try {
-            JsonNode settings = sportSettings(userId);
+        JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
+        if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                Integer lthr = intervalsAthleteService.getLthrForSport(settings, t);
+                Integer lthr = bestEffort(() -> intervalsAthleteService.getLthrForSport(settings, t), "LTHR");
                 if (lthr != null && lthr > 0) return lthr;
             }
-        } catch (Exception ignored) {}
+        }
         return localSportSettingsRepository.findByUserIdAndSportKey(userId, sportKeyOrDefault(sportKey))
                 .map(LocalSportSettings::getLthr).orElse(null);
     }
@@ -99,13 +101,13 @@ public class GarminSportSettingsService {
     }
 
     private double[] zoneBounds(Long userId, String sportKey, String intervalsType, String field) {
-        try {
-            JsonNode settings = sportSettings(userId);
+        JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
+        if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                double[] b = intervalsAthleteService.getZoneBoundsForSport(settings, t, field);
+                double[] b = bestEffort(() -> intervalsAthleteService.getZoneBoundsForSport(settings, t, field), "Zone bounds");
                 if (b != null && b.length > 0) return b;
             }
-        } catch (Exception ignored) {}
+        }
         return null;
     }
 
@@ -119,18 +121,18 @@ public class GarminSportSettingsService {
         boolean garmin = garminClientFactory.isConnected(userId);
         if (garmin) {
             String cached = intervalsMirrorService.findAthleteJson(userId, "sport-settings");
-            if (cached != null) {
-                try { return objectMapper.readTree(cached); } catch (Exception ignored) {}
-            }
+            JsonNode parsed = JsonPayloads.readOrNull(objectMapper, cached, "sport-settings");
+            if (parsed != null) return parsed;
         }
         String username = userRepository.findById(userId).map(u -> u.getUsername()).orElse(null);
         if (username == null) return null;
         JsonNode settings = intervalsAthleteService.getSportSettings(username);
         if (settings != null && garmin) {
-            try {
+            bestEffort(() -> {
                 intervalsMirrorService.saveAthleteProfile(userId, null,
-                        objectMapper.writeValueAsString(settings));
-            } catch (Exception ignored) {}
+                        writeOrNull(settings));
+                return null;
+            }, "Sport-settings mirror write");
         }
         return settings;
     }
@@ -140,23 +142,21 @@ public class GarminSportSettingsService {
         boolean garmin = garminClientFactory.isConnected(userId);
         if (garmin) {
             String cached = intervalsMirrorService.findAthleteJson(userId, "athlete");
-            if (cached != null) {
-                try { return objectMapper.readTree(cached); } catch (Exception ignored) {}
-            }
+            JsonNode parsed = JsonPayloads.readOrNull(objectMapper, cached, "athlete profile");
+            if (parsed != null) return parsed;
         }
         String username = userRepository.findById(userId).map(u -> u.getUsername()).orElse(null);
         if (username == null) return null;
-        try {
+        return bestEffort(() -> {
             JsonNode a = (JsonNode) intervalsAthleteService.getAthleteProfile(username).get("athlete");
             if (a != null && garmin) {
-                try {
-                    intervalsMirrorService.saveAthleteProfile(userId,
-                            objectMapper.writeValueAsString(a), null);
-                } catch (Exception ignored) {}
+                bestEffort(() -> {
+                    intervalsMirrorService.saveAthleteProfile(userId, writeOrNull(a), null);
+                    return null;
+                }, "Athlete mirror write");
             }
             return a;
-        } catch (Exception ignored) {}
-        return null;
+        }, "Athlete profile");
     }
 
     /**
@@ -173,22 +173,16 @@ public class GarminSportSettingsService {
 
     /** Athlete resting HR (icu_resting_hr). */
     public Integer restingHr(Long userId) {
-        try {
-            JsonNode athlete = athlete(userId);
-            int rhr = athlete != null ? athlete.path("icu_resting_hr").asInt(0) : 0;
-            if (rhr > 0) return rhr;
-        } catch (Exception ignored) {}
-        return null;
+        JsonNode athlete = bestEffort(() -> athlete(userId), "Athlete profile");
+        int rhr = athlete != null ? athlete.path("icu_resting_hr").asInt(0) : 0;
+        return rhr > 0 ? rhr : null;
     }
 
     /** Athlete sex from the profile ("M"/"F"). */
     public String sex(Long userId) {
-        try {
-            JsonNode athlete = athlete(userId);
-            String sex = athlete != null ? athlete.path("sex").asText(null) : null;
-            if (sex != null && !sex.isBlank()) return sex;
-        } catch (Exception ignored) {}
-        return null;
+        JsonNode athlete = bestEffort(() -> athlete(userId), "Athlete profile");
+        String sex = athlete != null ? athlete.path("sex").asText(null) : null;
+        return sex != null && !sex.isBlank() ? sex : null;
     }
 
     /** Max HR for a sport — sport-settings, any sport's max as fallback. */
@@ -197,14 +191,21 @@ public class GarminSportSettingsService {
     }
 
     public Integer maxHr(Long userId, String sportKey, String intervalsType) {
+        JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
+        if (settings == null) return null;
+        String preferred = intervalsType != null && !intervalsType.isBlank()
+                ? intervalsType : toIntervalsType(sportKey);
+        Integer maxHr = bestEffort(() -> intervalsAthleteService.getMaxHrForSport(settings, preferred), "Max HR");
+        return maxHr != null && maxHr > 0 ? maxHr : null;
+    }
+
+    private String writeOrNull(JsonNode node) {
         try {
-            JsonNode settings = sportSettings(userId);
-            String preferred = intervalsType != null && !intervalsType.isBlank()
-                    ? intervalsType : toIntervalsType(sportKey);
-            Integer maxHr = intervalsAthleteService.getMaxHrForSport(settings, preferred);
-            if (maxHr != null && maxHr > 0) return maxHr;
-        } catch (Exception ignored) {}
-        return null;
+            return objectMapper.writeValueAsString(node);
+        } catch (Exception e) {
+            log.warn("JSON serialization failed: {}", e.getMessage());
+            return null;
+        }
     }
 
     private String sportKeyOrDefault(String sportKey) {
@@ -219,5 +220,18 @@ public class GarminSportSettingsService {
             case "walk" -> "Walk";
             default -> "Ride";
         };
+    }
+
+    /**
+     * Mirror/upstream lookups are best-effort — a failure must never block
+     * the local fallback, but must not be invisible either.
+     */
+    private <T> T bestEffort(Supplier<T> lookup, String what) {
+        try {
+            return lookup.get();
+        } catch (Exception e) {
+            log.debug("{} lookup failed, falling back: {}", what, e.getMessage());
+            return null;
+        }
     }
 }

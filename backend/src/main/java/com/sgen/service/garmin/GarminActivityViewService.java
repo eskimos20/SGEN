@@ -44,7 +44,8 @@ public class GarminActivityViewService {
         JsonNode streams = null;
         Optional<GarminActivityStreams> s = streamsRepository.findById(id);
         if (s.isPresent()) {
-            try { streams = objectMapper.readTree(s.get().getStreamsJson()); } catch (Exception ignored) {}
+            streams = com.sgen.util.JsonPayloads.readOrNull(
+                    objectMapper, s.get().getStreamsJson(), "activity streams");
             details.put("streams", streams);
         }
 

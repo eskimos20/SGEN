@@ -55,7 +55,9 @@ public class GarminWellnessViewMapper {
                 case "stressDetails" -> putIf(out, "maxStress", p.path("maxStressLevel").asDouble(0));
                 default -> {}
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.debug("Wellness payload parse failed, serving partial values: {}", e.getMessage());
+        }
         return out;
     }
 

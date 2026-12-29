@@ -246,7 +246,9 @@ public class IntervalsGearService {
                             garminActivityRepository.save(act);
                             break;
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        log.debug("Upstream copy match probe failed for {}: {}", row.getActivityId(), e.getMessage());
+                    }
                 }
             }
         }

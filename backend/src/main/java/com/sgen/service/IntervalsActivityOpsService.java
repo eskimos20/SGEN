@@ -289,7 +289,11 @@ public class IntervalsActivityOpsService {
         garminActivityRepository.save(act);
         fitnessModelService.rebuildGarminLoads(uid);
         ApiContext ctx = null;
-        try { ctx = clientFactory.buildContext(userService, username); } catch (Exception ignored) {}
+        try {
+            ctx = clientFactory.buildContext(userService, username);
+        } catch (Exception e) {
+            log.debug("No Intervals context for {} — skipping upstream push: {}", username, e.getMessage());
+        }
         if (ctx != null) pushToIntervalsCopy(ctx, act, updates);
         return objectMapper.convertValue(garminMergeService.toIntervalsActivityJson(act), Map.class);
     }
@@ -332,7 +336,9 @@ public class IntervalsActivityOpsService {
                                     row.setPayloadJson(on.toString());
                                     intervalsActivityRepository.save(row);
                                 }
-                            } catch (Exception ignored) {}
+                            } catch (Exception e) {
+                                log.debug("Mirror payload update failed for {}: {}", linkedId, e.getMessage());
+                            }
                         });
                 return;
             }

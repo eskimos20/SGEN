@@ -154,7 +154,9 @@ public class GarminActivity {
                 if (dur1 <= 0 || dur2 <= 0 || Math.abs(dur1 - dur2) / Math.max(dur1, dur2) <= 0.10) {
                     return true;
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                // A malformed candidate row is simply not a match.
+            }
         }
         return false;
     }
