@@ -51,7 +51,7 @@ public class GarminSportSettingsService {
         JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
         if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                Integer ftp = bestEffort(() -> intervalsAthleteService.getFtpForSport(settings, t), "FTP");
+                Integer ftp = bestEffort(() -> com.sgen.util.SportSettingsLookup.getFtpForSport(settings, t), "FTP");
                 if (ftp != null && ftp > 0) return ftp.doubleValue();
             }
         }
@@ -68,7 +68,7 @@ public class GarminSportSettingsService {
         JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
         if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                Integer lthr = bestEffort(() -> intervalsAthleteService.getLthrForSport(settings, t), "LTHR");
+                Integer lthr = bestEffort(() -> com.sgen.util.SportSettingsLookup.getLthrForSport(settings, t), "LTHR");
                 if (lthr != null && lthr > 0) return lthr;
             }
         }
@@ -105,7 +105,7 @@ public class GarminSportSettingsService {
         JsonNode settings = bestEffort(() -> sportSettings(userId), "Sport settings");
         if (settings != null) {
             for (String t : lookupTypes(sportKey, intervalsType)) {
-                double[] b = bestEffort(() -> intervalsAthleteService.getZoneBoundsForSport(settings, t, field), "Zone bounds");
+                double[] b = bestEffort(() -> com.sgen.util.SportSettingsLookup.getZoneBoundsForSport(settings, t, field), "Zone bounds");
                 if (b != null && b.length > 0) return b;
             }
         }
@@ -196,7 +196,7 @@ public class GarminSportSettingsService {
         if (settings == null) return null;
         String preferred = intervalsType != null && !intervalsType.isBlank()
                 ? intervalsType : toIntervalsType(sportKey);
-        Integer maxHr = bestEffort(() -> intervalsAthleteService.getMaxHrForSport(settings, preferred), "Max HR");
+        Integer maxHr = bestEffort(() -> com.sgen.util.SportSettingsLookup.getMaxHrForSport(settings, preferred), "Max HR");
         return maxHr != null && maxHr > 0 ? maxHr : null;
     }
 

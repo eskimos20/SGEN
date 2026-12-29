@@ -55,7 +55,6 @@ public class LocalAchievementDetectionService {
     private final IntervalsActivityAnalysisService analysisService;
     private final IntervalsMirrorService mirrorService;
     private final com.sgen.service.garmin.IntervalsDocStore docStore;
-    private final IntervalsAthleteService athleteService;
     private final UserPowerRecordRepository powerRecordRepository;
     private final UserPaceRecordRepository paceRecordRepository;
     private final UserAchievementRepository achievementRepository;
@@ -200,8 +199,8 @@ public class LocalAchievementDetectionService {
             if (ftpCandidate > 0 && !achievementRepository.existsByUserAndActivityIdAndAchievementType(
                     user, activityId, "FTP_UP")) {
                 Integer currentFtp = indoor
-                        ? athleteService.getIndoorFtpForSport(sportSettings, type)
-                        : athleteService.getFtpForSport(sportSettings, type);
+                        ? com.sgen.util.SportSettingsLookup.getIndoorFtpForSport(sportSettings, type)
+                        : com.sgen.util.SportSettingsLookup.getFtpForSport(sportSettings, type);
                 if (currentFtp == null || ftpCandidate > currentFtp) {
                     int effortSecs = (0.80 * best300) >= (0.95 * best1200) ? 300 : 1200;
                     int effortWatts = (int) Math.round(effortSecs == 300 ? best300 : best1200);
@@ -222,7 +221,7 @@ public class LocalAchievementDetectionService {
             double lthrCandidate = Math.max(0.98 * hr1200, hr3600);
             if (lthrCandidate > 0 && !achievementRepository.existsByUserAndActivityIdAndAchievementType(
                     user, activityId, "LTHR_UP")) {
-                Integer currentLthr = athleteService.getLthrForSport(sportSettings, type);
+                Integer currentLthr = com.sgen.util.SportSettingsLookup.getLthrForSport(sportSettings, type);
                 if (currentLthr == null || lthrCandidate > currentLthr) {
                     saveAchievement(user, activityId, name, type, date, indoor,
                             "LTHR_UP", "lthr_up", b -> {

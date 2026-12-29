@@ -228,13 +228,13 @@ public class AchievementNotificationService {
         if ("FTP_UP".equals(type)) {
             boolean indoor = Boolean.TRUE.equals(map.get("indoor"));
             Integer currentFtp = indoor
-                    ? athleteService.getIndoorFtpForSport(sportSettings, sportType)
-                    : athleteService.getFtpForSport(sportSettings, sportType);
+                    ? com.sgen.util.SportSettingsLookup.getIndoorFtpForSport(sportSettings, sportType)
+                    : com.sgen.util.SportSettingsLookup.getFtpForSport(sportSettings, sportType);
             if (currentFtp != null) {
                 map.put("oldFtpValue", currentFtp);
             }
         } else if ("LTHR_UP".equals(type)) {
-            Integer currentLthr = athleteService.getLthrForSport(sportSettings, sportType);
+            Integer currentLthr = com.sgen.util.SportSettingsLookup.getLthrForSport(sportSettings, sportType);
             if (currentLthr != null) {
                 map.put("oldLthrValue", currentLthr);
             }
@@ -451,8 +451,8 @@ public class AchievementNotificationService {
                         Integer ftpDelta = activity.has("icu_rolling_ftp_delta") ? activity.get("icu_rolling_ftp_delta").asInt() : null;
                         // Use the user's current FTP as baseline; fall back to historic delta if unavailable
                         Integer currentFtp = indoor
-                                ? athleteService.getIndoorFtpForSport(sportSettings, sportType)
-                                : athleteService.getFtpForSport(sportSettings, sportType);
+                                ? com.sgen.util.SportSettingsLookup.getIndoorFtpForSport(sportSettings, sportType)
+                                : com.sgen.util.SportSettingsLookup.getFtpForSport(sportSettings, sportType);
                         Integer oldFtp = currentFtp != null ? currentFtp
                                 : ((newFtp != null && ftpDelta != null) ? newFtp - ftpDelta : null);
                         
@@ -466,7 +466,7 @@ public class AchievementNotificationService {
                             newLthr = achievement.get("value").asInt();
                         }
                         // Use the user's current LTHR as baseline
-                        Integer currentLthr = athleteService.getLthrForSport(sportSettings, sportType);
+                        Integer currentLthr = com.sgen.util.SportSettingsLookup.getLthrForSport(sportSettings, sportType);
                         achievementMap.put("newLthrValue", newLthr);
                         achievementMap.put("oldLthrValue", currentLthr);
                     } else if (type.equals("BEST_POWER") || type.equals("BEST_PACE")) {
