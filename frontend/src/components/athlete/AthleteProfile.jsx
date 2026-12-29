@@ -2,7 +2,7 @@ import { Loader2, ChevronDown, ChevronUp, Trophy, Settings, Plus } from 'lucide-
 import { useState } from 'react';
 import { calculateAge, getSportColorClasses, getSportCategory } from '../../utils/athleteUtils';
 import { formatPaceValue } from '../../utils/zoneUtils';
-import { normalizeHeightToCm } from '../../utils/nutritionUtils';
+import { normalizeHeightToCm } from '../../utils/nutrition/energy';
 import { fetchAvailableActivityTypes } from '../../utils/fitnessService';
 import { useProfileEdit } from '../../hooks/useProfileEdit';
 import { useAthleteSports } from '../../hooks/useAthleteSports';

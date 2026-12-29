@@ -3,7 +3,7 @@ import { formatDuration } from '../../utils/dataUtils';
 import { extractTSSFromName } from '../../utils/workoutUtils';
 import { getSportSettingsForType, isIndoorActivity } from '../../utils/zoneUtils';
 import { calculateWorkoutMetrics } from '../../utils/workoutUtils';
-import { workKjToKcal } from '../../utils/nutritionUtils';
+import { workKjToKcal } from '../../utils/nutrition/energy';
 
 /**
  * Stats grid for a planned (not completed) calendar event — duration, load,

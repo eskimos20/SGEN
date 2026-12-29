@@ -1,5 +1,5 @@
 import { Flame } from 'lucide-react';
-import { ACTIVITY_LEVELS } from '../../utils/nutritionUtils';
+import { ACTIVITY_LEVELS } from '../../utils/nutrition/energy';
 import { formatHoursMinutes } from '../../utils/dataUtils';
 
 /** BMR/TDEE/exercise/total overview plus the athlete stats row and the

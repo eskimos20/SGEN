@@ -3,7 +3,7 @@ import { CheckCircle, Sparkles, Activity, Clock, Zap, RefreshCw, Smile, Meh, Fro
 import WorkoutChart from './WorkoutChart';
 import { formatDuration } from '../../utils/dataUtils';
 import { extractTSSFromName, parseWorkoutName } from '../../utils/workoutUtils';
-import { getActivityKcal } from '../../utils/nutritionUtils';
+import { getActivityKcal } from '../../utils/nutrition/energy';
 import { getSportSettingsForType, isIndoorActivity } from '../../utils/zoneUtils';
 import { getSportEmoji, getEventEmoji } from '../../utils/sportTypeUtils';
 

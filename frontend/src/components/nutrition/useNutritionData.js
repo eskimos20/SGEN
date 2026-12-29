@@ -8,7 +8,7 @@ import {
   getActivityKcal,
   workKjToKcal,
   normalizeHeightToCm,
-} from '../../utils/nutritionUtils';
+} from '../../utils/nutrition/energy';
 import { calculateWorkoutMetrics } from '../../utils/workoutUtils';
 import { getSportSettingsForType } from '../../utils/zoneUtils';
 import { getCalendarDisplayRange } from '../../utils/calendarUtils';

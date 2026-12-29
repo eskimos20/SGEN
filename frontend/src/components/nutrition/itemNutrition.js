@@ -1,10 +1,6 @@
-import {
-  calculateWorkoutMacros,
-  estimateSubstrateOxidation,
-  getWorkoutType,
-  getActivityKcal,
-  workKjToKcal,
-} from '../../utils/nutritionUtils';
+import { calculateWorkoutMacros, getWorkoutType } from '../../utils/nutrition/workoutMacros';
+import { estimateSubstrateOxidation } from '../../utils/nutrition/effortEstimation';
+import { getActivityKcal, workKjToKcal } from '../../utils/nutrition/energy';
 import { plannedWorkoutMetrics } from './useNutritionData';
 
 // Above this IF the workout is fueled like intervals; below it like endurance

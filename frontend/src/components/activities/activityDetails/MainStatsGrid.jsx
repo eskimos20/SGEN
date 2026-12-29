@@ -1,6 +1,6 @@
 import { Activity, Heart, Zap, Clock, TrendingUp, Gauge, Flame, Target, Footprints, Mountain, RotateCcw, Route, Utensils, Scale } from 'lucide-react';
 import StatCard, { Tooltip } from './StatCard';
-import { getActivityKcal } from '../../../utils/nutritionUtils';
+import { getActivityKcal } from '../../../utils/nutrition/energy';
 
 const TOOLTIPS = {
   duration: 'Moving time is the time spent moving, i.e. excluding time when you were stopped. Elapsed time is the total duration of the activity.',

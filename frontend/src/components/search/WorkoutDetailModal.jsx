@@ -6,7 +6,7 @@ import WorkoutStats from '../workout/WorkoutStats';
 import { getSportSettingsForType } from '../../utils/zoneUtils';
 import { formatDuration } from '../../utils/dataUtils';
 import { calculateWorkoutMetrics } from '../../utils/workoutUtils';
-import { workKjToKcal } from '../../utils/nutritionUtils';
+import { workKjToKcal } from '../../utils/nutrition/energy';
 import { getSportEmoji } from '../../utils/sportTypeUtils';
 
 const WorkoutDetailModal = ({

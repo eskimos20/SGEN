@@ -4,11 +4,11 @@ import {
   getAvailableSports,
   estimateKcalFromPower,
   estimateKcalFromMET,
-  calculateWorkoutMacros,
   estimateSubstrateOxidation,
   getZoneMetrics,
   zoneToIntensityPercent
-} from '../../utils/nutritionUtils';
+} from '../../utils/nutrition/effortEstimation';
+import { calculateWorkoutMacros } from '../../utils/nutrition/workoutMacros';
 import { getSportSettingsForType, DEFAULT_HR_ZONES } from '../../utils/zoneUtils';
 
 const AdHocWorkoutPlanner = ({ sportSettings, weightKg, onKcalEstimated }) => {
