@@ -1,20 +1,26 @@
 import PlannedEventStats from './PlannedEventStats';
-import { useState, useEffect, useRef } from 'react';
-import { Activity, X, Loader2, Trash2, Edit, Utensils } from 'lucide-react';
-import api from '../../api/axios';
+import { useRef } from 'react';
+import { Activity, X, Loader2, Trash2, Edit } from 'lucide-react';
 import { useLockBodyScroll } from '../../utils/modalScrollLock';
-import WorkoutChart from '../workout/WorkoutChart';
-import WorkoutZoneDistribution from '../workout/WorkoutZoneDistribution';
-import WorkoutStats from '../workout/WorkoutStats';
-import ActivityDetailsView from '../activities/ActivityDetailsView';
-import FindIntervalsPanel from '../activities/FindIntervalsPanel';
 import AddCalendarEntryModal from './AddCalendarEntryModal';
-import { getSportSettingsForType, getEffectiveFtp, isIndoorActivity } from '../../utils/zoneUtils';
-import { formatDuration } from '../../utils/dataUtils';
-import { extractTSSFromName, calculateWorkoutMetrics, parseWorkoutName } from '../../utils/workoutUtils';
-import { workKjToKcal } from '../../utils/nutritionUtils';
-import { fetchAvailableActivityTypes } from '../../utils/fitnessService';
+import { parseWorkoutName } from '../../utils/workoutUtils';
+import { useEventEditing } from './eventDetail/useEventEditing';
+import { usePreventOverscroll } from './eventDetail/usePreventOverscroll';
+import ActivityEditForm from './eventDetail/ActivityEditForm';
+import PlannedEventSections from './eventDetail/PlannedEventSections';
+import CompletedActivitySection from './eventDetail/CompletedActivitySection';
 
+// Categories that are editable events (not workouts)
+const EDITABLE_EVENT_CATEGORIES = ['SICK', 'NOTE', 'HOLIDAY', 'INJURED', 'RACE_A', 'RACE_B', 'RACE_C', 'SEASON_START', 'WELLNESS'];
+
+const isEditable = (event) =>
+  event.isCompleted || (!event.isCompleted && event.category && EDITABLE_EVENT_CATEGORIES.includes(event.category));
+
+/**
+ * Event detail modal — composition of the edit form, the planned-event
+ * sections and the completed-activity view. Editing state lives in
+ * useEventEditing; overscroll prevention in usePreventOverscroll.
+ */
 const EventDetailModal = ({
   selectedEvent,
   activityDetails,
@@ -26,202 +32,28 @@ const EventDetailModal = ({
   setActivities,
   setSelectedEvent,
   setActivityDetails,
-  setDetailsLoading,
   onIntervalsApplied
 }) => {
-  // Categories that are editable events (not workouts)
-  const editableEventCategories = ['SICK', 'NOTE', 'HOLIDAY', 'INJURED', 'RACE_A', 'RACE_B', 'RACE_C', 'SEASON_START', 'WELLNESS'];
-  
-  const [isEditing, setIsEditing] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [editDescription, setEditDescription] = useState('');
-  const [editRpe, setEditRpe] = useState(null);
-  const [editFeel, setEditFeel] = useState(null);
-  const [editLoad, setEditLoad] = useState(null);
-  const [editGearId, setEditGearId] = useState(null);
-  const [editType, setEditType] = useState('');
-  const [gear, setGear] = useState([]);
-  const [activityTypes, setActivityTypes] = useState([]);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
   const contentRef = useRef(null);
   const findIntervalsRef = useRef(null);
 
-  // Fetch gear list
-  useEffect(() => {
-    const fetchGear = async () => {
-      try {
-        const response = await api.get('/statistics/gear');
-        // Filter out retired gear
-        const activeGear = (response.data || []).filter(g => !g.retired);
-        setGear(activeGear);
-      } catch (err) {
-        console.error('Failed to load gear:', err);
-      }
-    };
-    fetchGear();
-    fetchAvailableActivityTypes().then(setActivityTypes);
-  }, []);
+  const {
+    isEditing, showEditModal, setShowEditModal, isSaving, saveError,
+    editFields, gear, activityTypes,
+    startEditing, cancelEditing, saveChanges
+  } = useEventEditing({
+    selectedEvent, setActivities, setSelectedEvent, setActivityDetails,
+    onIntervalsApplied, findIntervalsRef
+  });
 
-  // Prevent pull-to-refresh at document level when modal is open
-  useEffect(() => {
-    if (!selectedEvent) return;
-
-    let touchStartY = 0;
-
-    const handleTouchStart = (e) => {
-      touchStartY = e.touches[0].clientY;
-    };
-
-    const handleTouchMove = (e) => {
-      const touchY = e.touches[0].clientY;
-      const deltaY = touchY - touchStartY;
-      const scrollEl = contentRef.current;
-
-      // If scrolling down (pull-to-refresh gesture) and content is at top, prevent it
-      if (deltaY > 0 && scrollEl && scrollEl.scrollTop <= 0) {
-        e.preventDefault();
-      }
-      // If scrolling up and content is at bottom, prevent overscroll
-      if (deltaY < 0 && scrollEl && scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight) {
-        e.preventDefault();
-      }
-    };
-
-    document.addEventListener('touchstart', handleTouchStart, { passive: true });
-    document.addEventListener('touchmove', handleTouchMove, { passive: false });
-
-    // Also prevent body scroll while modal is open
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
-    return () => {
-      document.removeEventListener('touchstart', handleTouchStart);
-      document.removeEventListener('touchmove', handleTouchMove);
-      document.body.style.overflow = originalOverflow;
-    };
-  }, [selectedEvent]);
-
-  const startEditing = () => {
-    if (selectedEvent.isCompleted) {
-      // For completed activities, use the simple edit form
-      setEditName(selectedEvent.name || '');
-      setEditDescription(selectedEvent.description || '');
-      setEditRpe(selectedEvent.icu_rpe || null);
-      setEditFeel(selectedEvent.feel || null);
-      setEditLoad(selectedEvent.icu_training_load || null);
-      // Gear is stored as an object with id field
-      setEditGearId(selectedEvent.gear?.id || '');
-      setEditType(selectedEvent.type || '');
-      setSaveError('');
-      setIsEditing(true);
-    } else {
-      // For custom events (SICK, HOLIDAY, etc.), open the full edit modal
-      setShowEditModal(true);
-    }
-  };
-
-  const cancelEditing = () => {
-    setIsEditing(false);
-    findIntervalsRef.current?.clearEfforts();
-  };
-
-  const saveChanges = async () => {
-    setIsSaving(true);
-    setSaveError('');
-    try {
-      const feedback = {};
-      if (editName !== (selectedEvent.name || '')) feedback.name = editName;
-      if (editRpe !== null && editRpe !== selectedEvent.icu_rpe) feedback.icu_rpe = editRpe;
-      if (editFeel !== null && editFeel !== selectedEvent.feel) feedback.feel = editFeel;
-      if (editLoad !== null && editLoad !== selectedEvent.icu_training_load) feedback.icu_training_load = editLoad;
-      if (editDescription !== (selectedEvent.description || '')) feedback.description = editDescription;
-      if (selectedEvent.isCompleted && editType && editType !== selectedEvent.type) feedback.type = editType;
-
-      // Different API endpoints for completed activities vs planned events
-      if (selectedEvent.isCompleted) {
-        // Persist to backend for completed activities
-        if (Object.keys(feedback).length) {
-          await api.put(`/statistics/activity/${selectedEvent.id}/feedback`, feedback);
-        }
-        
-        // Update gear if changed
-        if (editGearId && editGearId !== selectedEvent.gear?.id) {
-          await api.put(`/statistics/activity/${selectedEvent.id}/gear`, { gearId: editGearId });
-          // Update gear object in feedback
-          feedback.gear = { id: editGearId };
-        }
-      } else {
-        // Update planned event via intervals.icu
-        await api.put(`/statistics/calendar/events/${selectedEvent.id}`, feedback);
-      }
-
-      // Update local state after successful save
-      const updatedEvent = { ...selectedEvent, ...feedback };
-      if (setActivities) {
-        setActivities(prev => prev.map(a => 
-          a.id === selectedEvent.id ? updatedEvent : a
-        ));
-      }
-      if (setSelectedEvent) {
-        setSelectedEvent(updatedEvent);
-      }
-      // Merge the saved fields into the detail payload too — otherwise the
-      // detail panel keeps showing pre-edit TSS/RPE until a refetch.
-      if (setActivityDetails) {
-        setActivityDetails(prev => prev ? ({
-          ...prev,
-          activity: { ...(prev.activity || {}), ...feedback }
-        }) : prev);
-      }
-
-      // Apply pending intervals if any
-      const pendingIntervals = findIntervalsRef.current?.getPendingPayload();
-      if (pendingIntervals) {
-        // Get search duration from FindIntervalsPanel
-        const searchDuration = findIntervalsRef.current?.getSearchDuration();
-        const params = searchDuration ? { searchDuration } : {};
-        
-        const intervalResponse = await api.put(`/statistics/activity/${selectedEvent.id}/intervals`, pendingIntervals, { params });
-        // Update activityDetails locally with the response (contains all intervals including RECOVERY)
-        const intervals = Array.isArray(intervalResponse.data) ? intervalResponse.data : intervalResponse.data?.icu_intervals;
-        if (!Array.isArray(intervals)) {
-          setSaveError('No updated intervals received. Check the activity before retrying.');
-          return;
-        }
-        findIntervalsRef.current?.clearEfforts();
-        if (setActivityDetails) {
-          setActivityDetails(prev => ({
-            ...prev,
-            activity: { ...prev?.activity, icu_intervals: intervals },
-            intervals: {
-              ...(prev?.intervals || {}),
-              icu_intervals: intervals
-            }
-          }));
-        }
-      }
-
-      // Exit editing mode (stay in modal)
-      setIsEditing(false);
-
-      // Refresh calendar data in background
-      if (onIntervalsApplied) {
-        onIntervalsApplied();
-      }
-    } catch (err) {
-      console.error('Failed to save changes:', err);
-      setSaveError(err.response?.data?.error || 'Failed to save changes. Please try again.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // Lock background scroll when modal is open
+  // Lock background scroll and prevent pull-to-refresh while open
   useLockBodyScroll(!!selectedEvent);
+  usePreventOverscroll(!!selectedEvent, contentRef);
 
   if (!selectedEvent) return null;
+
+  const editable = isEditable(selectedEvent);
+  const { mainName, shortDescription } = parseWorkoutName(selectedEvent.name);
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-0 sm:p-4">
@@ -231,8 +63,7 @@ const EventDetailModal = ({
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-2 p-4 pt-2 sm:pt-4">
             {/* Action buttons — own row on mobile (top-right), right side on desktop */}
             <div className="flex items-center justify-end gap-2 flex-shrink-0 order-first sm:order-last">
-              {/* Edit button - only for completed activities AND custom events (SICK, HOLIDAY, NOTE, etc.) */}
-              {(selectedEvent.isCompleted || (!selectedEvent.isCompleted && selectedEvent.category && editableEventCategories.includes(selectedEvent.category))) && (
+              {editable && (
                 <button
                   onClick={() => isEditing ? cancelEditing() : startEditing()}
                   className={`p-2 rounded-lg transition-colors ${isEditing ? 'bg-blue-100 text-blue-700' : 'hover:bg-blue-100 text-blue-600'}`}
@@ -241,7 +72,6 @@ const EventDetailModal = ({
                   <Edit className="h-5 w-5" />
                 </button>
               )}
-              {/* Delete button */}
               <button
                 onClick={onDeleteEvent}
                 disabled={isDeleting}
@@ -264,25 +94,18 @@ const EventDetailModal = ({
             <div className="flex items-center gap-3 min-w-0 flex-1 order-last sm:order-first">
               <Activity className="h-6 w-6 text-primary-600 flex-shrink-0" />
               <div className="min-w-0">
-                {(() => {
-                  const { mainName, shortDescription } = parseWorkoutName(selectedEvent.name);
-                  return (
-                    <>
-                      <h2 className="text-lg sm:text-xl font-bold text-gray-900 break-words">{mainName}</h2>
-                      {shortDescription && (
-                        <p className="text-sm text-gray-600 font-medium mt-1 break-words">{shortDescription}</p>
-                      )}
-                      <p className="text-sm text-gray-500 mt-2">
-                        {new Date(selectedEvent.start_date_local).toLocaleDateString('en-US', {
-                          weekday: 'long',
-                          year: 'numeric',
-                          month: 'long',
-                          day: 'numeric'
-                        })}
-                      </p>
-                    </>
-                  );
-                })()}
+                <h2 className="text-lg sm:text-xl font-bold text-gray-900 break-words">{mainName}</h2>
+                {shortDescription && (
+                  <p className="text-sm text-gray-600 font-medium mt-1 break-words">{shortDescription}</p>
+                )}
+                <p className="text-sm text-gray-500 mt-2">
+                  {new Date(selectedEvent.start_date_local).toLocaleDateString('en-US', {
+                    weekday: 'long',
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric'
+                  })}
+                </p>
               </div>
             </div>
           </div>
@@ -290,281 +113,30 @@ const EventDetailModal = ({
 
         {/* Modal Content */}
         <div ref={contentRef} className="p-4 overflow-y-auto flex-1 flex flex-col" style={{ overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch' }}>
-          {/* Edit Section - only for completed activities AND custom events */}
-          {(selectedEvent.isCompleted || (!selectedEvent.isCompleted && selectedEvent.category && editableEventCategories.includes(selectedEvent.category))) && isEditing && (
-            <div className="mb-6 space-y-3 border border-blue-200 rounded-lg p-3 sm:p-4 bg-blue-50 flex-1">
-              {/* Name */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1 block">Activity Name</label>
-                <input
-                  type="text"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                  style={{ fontSize: '16px' }}
-                />
-              </div>
-
-              {/* Activity Type — changing it triggers a re-analysis on the backend */}
-              {selectedEvent.isCompleted && activityTypes.length > 0 && (
-                <div>
-                  <label className="text-xs font-medium text-gray-600 mb-1 block">Activity Type</label>
-                  <select
-                    value={editType}
-                    onChange={(e) => setEditType(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                    style={{ fontSize: '16px' }}
-                  >
-                    {editType && !activityTypes.includes(editType) && (
-                      <option value={editType}>{editType}</option>
-                    )}
-                    {activityTypes.map((t) => (
-                      <option key={t} value={t}>{t}</option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {/* RPE */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1.5 block">RPE (Rate of Perceived Exertion)</label>
-                <div className="grid grid-cols-5 sm:grid-cols-10 gap-1">
-                  {[
-                    { value: 1, bg: 'bg-emerald-500', ring: 'ring-emerald-300', label: 'Very light - Barely any effort' },
-                    { value: 2, bg: 'bg-emerald-400', ring: 'ring-emerald-200', label: 'Light - Easy breathing' },
-                    { value: 3, bg: 'bg-green-400', ring: 'ring-green-200', label: 'Moderate - Comfortable pace' },
-                    { value: 4, bg: 'bg-lime-400', ring: 'ring-lime-200', label: 'Somewhat hard - Slightly challenging' },
-                    { value: 5, bg: 'bg-yellow-400', ring: 'ring-yellow-200', label: 'Hard - Difficult to maintain' },
-                    { value: 6, bg: 'bg-amber-400', ring: 'ring-amber-200', label: 'Harder - Heavy breathing' },
-                    { value: 7, bg: 'bg-orange-400', ring: 'ring-orange-200', label: 'Very hard - Very challenging' },
-                    { value: 8, bg: 'bg-orange-500', ring: 'ring-orange-300', label: 'Extremely hard - Struggling' },
-                    { value: 9, bg: 'bg-red-500', ring: 'ring-red-300', label: 'Near max - Almost all out' },
-                    { value: 10, bg: 'bg-red-600', ring: 'ring-red-300', label: 'Maximum effort - All out' }
-                  ].map(({ value, bg, ring, label }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditRpe(value);
-                      }}
-                      className={`py-1.5 rounded-lg text-xs font-bold transition-all touch-manipulation ${
-                        editRpe === value
-                          ? `${bg} text-white ring-2 ${ring} scale-110 shadow-sm`
-                          : `${bg} text-white opacity-60 hover:opacity-80`
-                      }`}
-                      title={label}
-                    >
-                      {value}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Feel */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1.5 block">How did you feel?</label>
-                <div className="flex gap-1.5">
-                  {[
-                    { value: 1, emoji: '💪', label: 'Strong', bg: 'bg-purple-500', ring: 'ring-purple-300' },
-                    { value: 2, emoji: '😊', label: 'Good', bg: 'bg-green-500', ring: 'ring-green-300' },
-                    { value: 3, emoji: '😐', label: 'Normal', bg: 'bg-yellow-500', ring: 'ring-yellow-300' },
-                    { value: 4, emoji: '😕', label: 'Poor', bg: 'bg-orange-500', ring: 'ring-orange-300' },
-                    { value: 5, emoji: '😩', label: 'Weak', bg: 'bg-red-500', ring: 'ring-red-300' }
-                  ].map(({ value, emoji, label, bg, ring }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setEditFeel(value);
-                      }}
-                      className={`flex-1 py-2 rounded-lg flex flex-col items-center gap-0.5 transition-all touch-manipulation ${
-                        editFeel === value
-                          ? `${bg} text-white ring-2 ${ring} scale-[1.03] shadow-sm`
-                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                      }`}
-                      title={label}
-                    >
-                      <span className="text-base">{emoji}</span>
-                      <span className={`text-[10px] font-medium ${editFeel === value ? 'text-white/90' : 'text-gray-500'}`}>{label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Gear Selection */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1.5 block">Gear</label>
-                <select
-                  value={editGearId || ''}
-                  onChange={(e) => setEditGearId(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                  style={{ fontSize: '16px' }}
-                >
-                  <option value="">No gear selected</option>
-                  {gear.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name} ({item.type}) - {((item.distance || 0) / 1000).toFixed(0)} km
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Description */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1 block">Notes</label>
-                <textarea
-                  value={editDescription}
-                  onChange={(e) => setEditDescription(e.target.value)}
-                  placeholder="Add notes about this activity..."
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 resize-none bg-white"
-                  style={{ fontSize: '16px' }}
-                  rows={2}
-                />
-              </div>
-
-              {/* Load (TSS) */}
-              <div>
-                <label className="text-xs font-medium text-gray-600 mb-1 block">Load (TSS)</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    value={editLoad || ''}
-                    onChange={(e) => setEditLoad(e.target.value ? Number(e.target.value) : null)}
-                    placeholder="Load"
-                    className="w-24 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                    style={{ fontSize: '16px' }}
-                    min="0"
-                    max="9999"
-                  />
-                  <p className="text-xs text-amber-600 italic">Only adjust if incorrect</p>
-                </div>
-              </div>
-
-              {/* Find Intervals */}
-              {activityDetails?.streams && (
-                <FindIntervalsPanel
-                  key={selectedEvent.id}
-                  ref={findIntervalsRef}
-                  activity={{ ...selectedEvent, ...activityDetails.activity }}
-                  activityId={selectedEvent.id}
-                  streams={activityDetails.streams}
-                />
-              )}
-            </div>
+          {editable && isEditing && (
+            <ActivityEditForm
+              selectedEvent={selectedEvent}
+              activityDetails={activityDetails}
+              editFields={editFields}
+              gear={gear}
+              activityTypes={activityTypes}
+              findIntervalsRef={findIntervalsRef}
+            />
           )}
           <PlannedEventStats selectedEvent={selectedEvent} athleteProfile={athleteProfile} />
 
-          {/* Zone Distribution - for planned events */}
-          {!selectedEvent.isCompleted && selectedEvent.workout_doc && (() => {
-            const sportSettings = getSportSettingsForType(
-              athleteProfile?.sportSettings,
-              selectedEvent.type || 'Ride'
-            );
-            return (
-              <div className="mb-6">
-                <h3 className="text-sm font-semibold text-gray-700 mb-2">Zone Distribution</h3>
-                <WorkoutZoneDistribution 
-                  workoutDoc={selectedEvent.workout_doc} 
-                  totalTime={selectedEvent.moving_time}
-                />
-              </div>
-            );
-          })()}
+          {!selectedEvent.isCompleted && (
+            <PlannedEventSections selectedEvent={selectedEvent} athleteProfile={athleteProfile} />
+          )}
 
-          {/* Workout Profile - for planned events */}
-          {!selectedEvent.isCompleted && selectedEvent.workout_doc?.steps && (() => {
-            const sportSettings = getSportSettingsForType(
-              athleteProfile?.sportSettings,
-              selectedEvent.type || 'Ride'
-            );
-            // Use same activity type detection as WorkoutItemCard
-            const activityType = selectedEvent.workout_doc?.sport_type || selectedEvent.activityType || selectedEvent.sport_type || selectedEvent.type || 'Cycling';
-            const isRun = activityType === 'Running' || activityType === 'Run' || activityType === 'run';
-            const sportKey = isRun ? 'Run' : 'Ride';
-            const actualSportSetting = athleteProfile?.sportSettings?.find(s =>
-              s.types && s.types.some(t => t === sportKey)
-            );
-            const ftp = getEffectiveFtp(actualSportSetting, isIndoorActivity(selectedEvent));
-            const hasPaceSteps = selectedEvent.workout_doc?.steps?.some(s => s.pace);
-            const usePace = selectedEvent.target === 'PACE' || selectedEvent.workout_doc?.target === 'PACE' || (isRun && hasPaceSteps);
-            const thresholdPace = selectedEvent.workout_doc?.threshold_pace || sportSettings?.thresholdPace || 0;
-            const paceUnits = selectedEvent.workout_doc?.pace_units || sportSettings?.paceUnits || 'MINS_KM';
-            return (
-              <div className="mb-6">
-                <h3 className="text-sm font-semibold text-gray-700 mb-2">Workout Profile</h3>
-                <WorkoutChart 
-                  workoutDoc={selectedEvent.workout_doc} 
-                  ftp={ftp}
-                  height="h-32"
-                  showTooltip={true}
-                  usePace={usePace}
-                  thresholdPace={thresholdPace}
-                  paceUnits={paceUnits}
-                />
-              </div>
-            );
-          })()}
-
-          {/* Workout Stats - for planned events */}
-          {!selectedEvent.isCompleted && selectedEvent.workout_doc?.steps && (() => {
-            const activityType = selectedEvent.workout_doc?.sport_type || selectedEvent.activityType || selectedEvent.sport_type || selectedEvent.type || 'Cycling';
-            const isRun = activityType === 'Running' || activityType === 'Run' || activityType === 'run';
-            const sportKey = isRun ? 'Run' : 'Ride';
-            const actualSportSetting = athleteProfile?.sportSettings?.find(s =>
-              s.types && s.types.some(t => t === sportKey)
-            );
-            const ftp = getEffectiveFtp(actualSportSetting, isIndoorActivity(selectedEvent));
-            if (!ftp) return null;
-            return (
-              <div className="mb-6">
-                <WorkoutStats workoutDoc={selectedEvent.workout_doc} ftp={ftp} />
-              </div>
-            );
-          })()}
-
-          {/* Activity Details - for completed activities */}
           {selectedEvent.isCompleted && !isEditing && (
             <div className="mb-6">
-              {detailsLoading ? (
-                <div className="bg-gray-50 rounded-lg p-4">
-                  <div className="flex items-center justify-center h-48">
-                    <Loader2 className="h-6 w-6 animate-spin text-green-600" />
-                    <span className="ml-2 text-sm text-gray-500">Loading activity data...</span>
-                  </div>
-                </div>
-              ) : activityDetails?.incomplete ? (
-                <div className="bg-amber-50 rounded-lg p-4 text-center">
-                  <div className="text-amber-700">
-                    <p className="font-medium">Activity data not available</p>
-                    <p className="text-sm mt-1">{activityDetails.incompleteReason || 'This activity has not been fully synced in Intervals.icu'}</p>
-                    <p className="text-xs mt-2 text-amber-600">Connect your device/app directly to Intervals.icu to resolve this (e.g. Zwift, Garmin, Polar, Suunto, Wahoo).</p>
-                  </div>
-                </div>
-              ) : detailsLoading ? (
-                <div className="bg-gray-50 rounded-lg p-8">
-                  <div className="flex flex-col items-center justify-center text-gray-500">
-                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mb-3"></div>
-                    <p className="text-sm">Loading activity data...</p>
-                  </div>
-                </div>
-              ) : activityDetails ? (
-                <ActivityDetailsView 
-                  details={activityDetails}
-                  activity={selectedEvent}
-                  formatDuration={formatDuration}
-                  athleteProfile={athleteProfile}
-                />
-              ) : (
-                <div className="bg-gray-50 rounded-lg p-4">
-                  <div className="flex items-center justify-center h-24 text-gray-400 text-sm">
-                    No activity data available
-                  </div>
-                </div>
-              )}
+              <CompletedActivitySection
+                detailsLoading={detailsLoading}
+                activityDetails={activityDetails}
+                selectedEvent={selectedEvent}
+                athleteProfile={athleteProfile}
+              />
             </div>
           )}
 
@@ -581,7 +153,7 @@ const EventDetailModal = ({
         </div>
 
         {/* Sticky footer - Save/Cancel */}
-        {(selectedEvent.isCompleted || (!selectedEvent.isCompleted && selectedEvent.category && editableEventCategories.includes(selectedEvent.category))) && isEditing && (
+        {editable && isEditing && (
           <div className="border-t border-gray-200 bg-gray-50 px-4 py-3 flex-shrink-0 flex items-center justify-end gap-2">
             {saveError && (
               <span className="mr-auto text-sm text-red-600">{saveError}</span>
@@ -607,7 +179,7 @@ const EventDetailModal = ({
           </div>
         )}
       </div>
-      
+
       {/* Edit Modal for Custom Events */}
       {showEditModal && (
         <AddCalendarEntryModal
@@ -615,7 +187,6 @@ const EventDetailModal = ({
           onClose={() => setShowEditModal(false)}
           onCreated={() => {
             setShowEditModal(false);
-            // Refresh calendar data after edit
             if (onIntervalsApplied) {
               onIntervalsApplied();
             }
