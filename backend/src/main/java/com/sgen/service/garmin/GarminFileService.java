@@ -6,9 +6,12 @@ import com.sgen.repository.GarminConnectionRepository;
 import com.sgen.repository.GarminFileQueueItemRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.buffer.DataBufferLimitException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.time.LocalDateTime;
 
@@ -21,6 +24,15 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 @Slf4j
 public class GarminFileService {
+
+    // FIT files regularly exceed WebFlux's 256KB default in-memory cap.
+    private static final int MAX_FILE_BUFFER_BYTES = 16 * 1024 * 1024;
+
+    private static final WebClient FILE_CLIENT = WebClient.builder()
+            .exchangeStrategies(ExchangeStrategies.builder()
+                    .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(MAX_FILE_BUFFER_BYTES))
+                    .build())
+            .build();
 
     private final com.sgen.repository.UserRepository userRepository;
     private final com.sgen.service.UserLookupService userLookupService;
@@ -54,7 +66,7 @@ public class GarminFileService {
         try {
             // The token inside callbackURL is not a UAT — the call still needs
             // the user's OAuth2 Bearer access token.
-            WebClient.RequestHeadersSpec<?> request = WebClient.create().get()
+            WebClient.RequestHeadersSpec<?> request = FILE_CLIENT.get()
                     .uri(q.getCallbackUrl());
             if (q.getUserId() != null) {
                 String token = oauthService.getValidAccessToken(q.getUserId());
@@ -68,13 +80,27 @@ public class GarminFileService {
             q.setFetchedAt(LocalDateTime.now());
             uploadToIntervals(q, bytes);
         } catch (Exception e) {
-            q.setStatus("FAILED");
+            q.setStatus(isPermanentFetchError(e) ? "FAILED_PERMANENT" : "FAILED");
             q.setAttempts(q.getAttempts() + 1);
             q.setLastError(e.getMessage() != null
                     ? e.getMessage().substring(0, Math.min(1000, e.getMessage().length())) : "fetch failed");
             log.warn("Garmin file fetch failed for {}: {}", q.getSummaryId(), e.getMessage());
         }
         fileQueueRepository.save(q);
+    }
+
+    /**
+     * Errors no retry can fix within the callback URL's 24h lifetime: the
+     * in-memory cap is constant, and a 4xx (e.g. 410 once the one-shot URL
+     * is spent) repeats identically. 408/429 stay retryable.
+     */
+    static boolean isPermanentFetchError(Exception e) {
+        if (e instanceof DataBufferLimitException) return true;
+        if (e instanceof WebClientResponseException w) {
+            int code = w.getStatusCode().value();
+            return code >= 400 && code < 500 && code != 408 && code != 429;
+        }
+        return false;
     }
 
     private void uploadToIntervals(GarminFileQueueItem q, byte[] bytes) {
