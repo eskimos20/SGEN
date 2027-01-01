@@ -53,11 +53,6 @@ export default function FileImportPanel() {
   return (
     <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
       <p className="text-sm font-medium text-gray-800 mb-1">Import files</p>
-      <p className="text-xs text-gray-500 mb-2">
-        Import activity files from Strava or Garmin Connect exports — zip archives,
-        .fit, .tcx or .gpx (also gzipped). Files are imported into SGEN first,
-        then uploaded to Intervals.icu.
-      </p>
 
       <input
         ref={fileInputRef}
@@ -95,14 +90,21 @@ export default function FileImportPanel() {
               ))}
             </div>
           )}
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
-            className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-700 text-white hover:bg-gray-800 disabled:opacity-50"
-          >
-            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
-            Browse import files
-          </button>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="inline-flex items-center justify-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-700 text-white hover:bg-gray-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+              Browse import files
+            </button>
+            <p className="text-xs text-gray-500">
+              Import activity files from Strava or Garmin Connect exports — zip archives,
+              .fit, .tcx or .gpx (also gzipped). Files are imported into SGEN first,
+              then uploaded to Intervals.icu.
+            </p>
+          </div>
         </div>
       )}
       {error && <p className="text-sm text-red-600 mt-1">{error}</p>}

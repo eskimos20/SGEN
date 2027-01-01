@@ -139,10 +139,6 @@ export default function GarminConnectCard() {
 
           <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
             <p className="text-sm font-medium text-gray-800 mb-1">Historical data</p>
-            <p className="text-xs text-gray-500 mb-2">
-              Imports your existing activity history from Intervals.icu so your training
-              load (CTL/ATL) is stored locally — runs in the background.
-            </p>
             {backfill?.state === 'RUNNING' ? (
               <p className="text-sm text-blue-700 flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -156,12 +152,18 @@ export default function GarminConnectCard() {
                     Synced — {Math.max(backfill?.totalActivities || 0, backfill?.importedActivities || 0)} imported · {backfill?.garminActivities || 0} via Garmin push
                   </p>
                 )}
-                <button
-                  onClick={startBackfill}
-                  className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-700 text-white hover:bg-gray-800"
-                >
-                  <Download className="h-4 w-4" /> {(backfill?.importedActivities || 0) > 0 ? 'Re-import historical data from Intervals.icu' : 'Import historical data from Intervals.icu'}
-                </button>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <button
+                    onClick={startBackfill}
+                    className="inline-flex items-center justify-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-700 text-white hover:bg-gray-800 whitespace-nowrap"
+                  >
+                    <Download className="h-4 w-4" /> {(backfill?.importedActivities || 0) > 0 ? 'Re-import historical data' : 'Import historical data'}
+                  </button>
+                  <p className="text-xs text-gray-500">
+                    Imports your existing activity history from Intervals.icu so your training
+                    load (CTL/ATL) is stored locally — runs in the background.
+                  </p>
+                </div>
               </div>
             )}
             {backfill?.state === 'ERROR' && (
