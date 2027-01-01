@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import api from '../../api/axios';
 import { CheckCircle, Loader2, Link2, Download } from 'lucide-react';
 import ConnectionCard, { ConnectedBadge } from '../profile/ConnectionCard';
+import FileImportPanel from './FileImportPanel';
 
 /**
  * Garmin Connect OAuth connection card with anonymized-data consent gate.
@@ -159,7 +160,7 @@ export default function GarminConnectCard() {
                   onClick={startBackfill}
                   className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-gray-700 text-white hover:bg-gray-800"
                 >
-                  <Download className="h-4 w-4" /> {(backfill?.importedActivities || 0) > 0 ? 'Re-import historical data' : 'Import historical data'}
+                  <Download className="h-4 w-4" /> {(backfill?.importedActivities || 0) > 0 ? 'Re-import historical data from Intervals.icu' : 'Import historical data from Intervals.icu'}
                 </button>
               </div>
             )}
@@ -167,6 +168,8 @@ export default function GarminConnectCard() {
               <p className="text-sm text-red-600 mt-1">{backfill.error}</p>
             )}
           </div>
+
+          <FileImportPanel />
 
           {error && <p className="text-sm text-red-600">{error}</p>}
         </div>

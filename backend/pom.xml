@@ -10,7 +10,7 @@
     </parent>
     <groupId>com.sgen</groupId>
     <artifactId>sgen-backend</artifactId>
-    <version>5.3.6</version>
+    <version>5.4.0</version>
     <name>sgen-backend</name>
     <description>SGEN Backend Application</description>
     <properties>
@@ -82,6 +82,11 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.garmin</groupId>
+            <artifactId>fit</artifactId>
+            <version>21.223.0</version>
         </dependency>
     </dependencies>
 
