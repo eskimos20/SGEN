@@ -16,6 +16,7 @@ public interface GarminActivityRepository extends JpaRepository<GarminActivity, 
     List<GarminActivity> findByUserIdAndStartTimeBetweenOrderByStartTimeAsc(Long userId, Long oldest, Long newest);
     List<GarminActivity> findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(Long userId, LocalDateTime from, LocalDateTime to);
     List<GarminActivity> findByUserIdAndStartTimeBetween(Long userId, Long start, Long end);
+    Optional<GarminActivity> findTop1ByUserIdAndStartTimeOffsetIsNotNullOrderByStartTimeDesc(Long userId);
     void deleteByUserId(Long userId);
     long countByUserId(Long userId);
     @Query("SELECT a.id FROM GarminActivity a WHERE a.userId = :uid")

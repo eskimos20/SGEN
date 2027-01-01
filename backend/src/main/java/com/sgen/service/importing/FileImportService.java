@@ -10,6 +10,7 @@ import com.sgen.entity.GarminActivityStreams;
 import com.sgen.repository.GarminActivityIntervalRepository;
 import com.sgen.repository.GarminActivityRepository;
 import com.sgen.repository.GarminActivityStreamsRepository;
+import com.sgen.repository.IntervalsActivityRepository;
 import com.sgen.service.IntervalsActivityOpsService;
 import com.sgen.service.garmin.*;
 import com.sgen.util.StreamWindows;
@@ -41,6 +42,7 @@ public class FileImportService {
 
     private final GarminActivityRepository activityRepository;
     private final GarminActivityStreamsRepository streamsRepository;
+    private final IntervalsActivityRepository mirrorRepository;
     private final GarminActivityIntervalRepository intervalRepository;
     private final TrainingLoadCalculator trainingLoadCalculator;
     private final IntervalDetectionService intervalDetectionService;
@@ -102,13 +104,43 @@ public class FileImportService {
                 new PendingUpload(act.getId(), filename, originalBytes));
     }
 
-    /** Same start time within a few minutes means the same session. */
+    /**
+     * Same session already stored — in either activity table. Garmin rows
+     * carry the UTC epoch, so they compare exactly; mirror rows only have
+     * the local wall time, so the file's epoch is shifted by the user's
+     * own timezone offset before comparing. A wrong offset guess only
+     * misses the match — no existing data is affected — while a false
+     * positive would silently drop a file the user actually wanted.
+     */
     private boolean isDuplicate(Long userId, ParsedActivity parsed) {
-        LocalDateTime start = LocalDateTime.ofEpochSecond(parsed.startTimeSeconds, 0, ZoneOffset.UTC);
-        return !activityRepository
-                .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalAsc(
-                        userId, start.minusMinutes(3), start.plusMinutes(3))
+        long epoch = parsed.startTimeSeconds;
+        if (!activityRepository.findByUserIdAndStartTimeBetween(userId, epoch - 180, epoch + 180).isEmpty()) {
+            return true;
+        }
+        LocalDateTime localStart = localWallTime(epoch, userOffsetSeconds(userId, epoch));
+        return !mirrorRepository
+                .findByUserIdAndStartDateLocalBetweenOrderByStartDateLocalDesc(
+                        userId, localStart.minusMinutes(3), localStart.plusMinutes(3))
                 .isEmpty();
+    }
+
+    /**
+     * Best available guess at the user's timezone: the offset of their
+     * most recent Garmin activity, falling back to the server zone (the
+     * deployment is self-hosted at the athlete's home).
+     */
+    private int userOffsetSeconds(Long userId, long epoch) {
+        Integer offset = activityRepository
+                .findTop1ByUserIdAndStartTimeOffsetIsNotNullOrderByStartTimeDesc(userId)
+                .map(GarminActivity::getStartTimeOffset)
+                .orElse(null);
+        if (offset != null) return offset;
+        return java.time.ZoneId.systemDefault().getRules()
+                .getOffset(java.time.Instant.ofEpochSecond(epoch)).getTotalSeconds();
+    }
+
+    private static LocalDateTime localWallTime(long epochSeconds, int offsetSeconds) {
+        return LocalDateTime.ofEpochSecond(epochSeconds + offsetSeconds, 0, ZoneOffset.UTC);
     }
 
     private GarminActivity persist(Long userId, ParsedActivity parsed, byte[] originalBytes) {
@@ -120,7 +152,11 @@ public class FileImportService {
         act.setActivityType(parsed.sportToken != null ? parsed.sportToken.toUpperCase() : "OTHER");
         act.setSportType(normalizeSportType(parsed.sportToken));
         act.setStartTime(parsed.startTimeSeconds);
-        act.setStartDateLocal(LocalDateTime.ofEpochSecond(parsed.startTimeSeconds, 0, ZoneOffset.UTC));
+        // Store the local wall time like push rows do — calendar placement,
+        // day grouping and the mirror dedupe all read start_date_local.
+        int offset = userOffsetSeconds(userId, parsed.startTimeSeconds);
+        act.setStartTimeOffset(offset);
+        act.setStartDateLocal(localWallTime(parsed.startTimeSeconds, offset));
         act.setDurationS(parsed.durationSeconds);
         act.setMovingTimeS(parsed.durationSeconds);
         act.setDistanceM(parsed.distanceMeters);
